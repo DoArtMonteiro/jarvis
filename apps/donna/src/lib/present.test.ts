@@ -236,6 +236,11 @@ describe("presence", () => {
       tone: "danger",
     });
     expect(presence(base)).toMatchObject({ kind: "ready", tone: "ok" });
+    expect(presence({ ...base, inference: inference({ slow: true }) })).toMatchObject({
+      kind: "ready",
+      tone: "warn",
+      key: "presenceReady",
+    });
   });
 
   it("announces work and recovery, and leaves a lost Core and a pause to the bands", () => {

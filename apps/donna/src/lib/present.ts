@@ -151,6 +151,8 @@ export function presence(input: PresenceInput): StatusMeta & { kind: PresenceKin
     if (inference.state === "failed") return "failed";
     return "ready";
   })();
+  // A working but slow model is a warning, as on the System screen.
+  if (kind === "ready" && inference?.slow) return { kind, ...PRESENCE.ready, tone: "warn" };
   return { kind, ...PRESENCE[kind] };
 }
 

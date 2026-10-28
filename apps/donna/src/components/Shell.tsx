@@ -168,18 +168,20 @@ export function StatusStrip() {
 export function PresenceAnnouncer() {
   const here = usePresence();
   const previous = useRef<PresenceKind | null>(null);
-  const [text, setText] = useState("");
+  // Each announcement is a new node, so the same words twice are read twice.
+  const [said, setSaid] = useState({ n: 0, text: "" });
   useEffect(() => {
     const before = previous.current;
     if (before === null && here.kind === "connecting") return;
     previous.current = here.kind;
     if (before === null || !announcesPresence(before, here.kind)) return;
-    const finished = (before === "thinking" || before === "writing") && here.kind === "ready";
-    setText(finished ? t("doneAnnouncement") : t("presenceAnnouncement", { state: t(here.key) }));
+    const finished = before === "writing" && here.kind === "ready";
+    const text = finished ? t("doneAnnouncement") : t("presenceAnnouncement", { state: t(here.key) });
+    setSaid((last) => ({ n: last.n + 1, text }));
   }, [here.kind]);
   return (
     <div class="sr-only" role="status" aria-live="polite">
-      {text}
+      <span key={said.n}>{said.text}</span>
     </div>
   );
 }

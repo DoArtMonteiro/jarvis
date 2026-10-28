@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+// @vitest-environment node
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -14,9 +15,17 @@ const build = (layout) => {
   return dir;
 };
 
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => {
+  if (dir) rmSync(dir, { recursive: true, force: true });
+  dir = undefined;
+});
 
 describe("previewLeaks", () => {
+  it("looks for the marker the preview actually sets", () => {
+    const preview = readFileSync(new URL("../src/preview/preview.tsx", import.meta.url), "utf8");
+    expect(preview).toContain(`"${PREVIEW_MARKER}"`);
+  });
+
   it("accepts a production build", () => {
     expect(previewLeaks(build({ "index.html": "<div>", "assets/index-1.js": "app()" }))).toEqual([]);
   });
