@@ -1265,6 +1265,86 @@ input[type="search"]::-webkit-search-cancel-button {
   color: var(--danger);
 }
 
+/* ---- voice: push-to-talk ------------------------------------------------------------------ */
+
+.cacts {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.btn.voice-btn {
+  width: 38px;
+  padding: 0;
+  border-color: var(--line-2);
+  color: var(--ink-2);
+  touch-action: none;
+  user-select: none;
+}
+.btn.voice-btn svg {
+  width: 18px;
+  height: 18px;
+}
+.btn.voice-btn[data-on="true"] {
+  background: var(--accent-ink);
+  border-color: var(--accent-ink);
+  color: var(--on-primary);
+}
+.voice-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-height: 24px;
+  padding: 0 2px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.voice-line svg {
+  width: 15px;
+  height: 15px;
+}
+.voice-line[data-kind="failed"] svg {
+  color: var(--danger);
+}
+.voice-line[data-kind="paused"] svg {
+  color: var(--warn);
+}
+.voice-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent-ink);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .voice-line[data-kind="listening"] .voice-dot {
+    animation: voice-pulse 1.2s ease-in-out infinite;
+  }
+}
+@keyframes voice-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+.voice-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+}
+.voice-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.btn.voice-small {
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+.btn.voice-small[aria-checked="false"] {
+  color: var(--ink-3);
+}
+
 /* ---- home: the decision slip and the desk pad ------------------------------------------ */
 
 .slips {

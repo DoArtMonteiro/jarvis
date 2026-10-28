@@ -7,7 +7,7 @@ use jarvis_protocol::{
     ApprovalId, ApprovalView, CONTEXT_SIZES, ChatLanguage, ChatText, ChatTurn, ClipboardProposal,
     ClipboardText, ConversationId, ConversationSummary, ConversationView, Fingerprint,
     InferenceView, JobId, JobView, MessageId, RETENTION_DAYS, RpcRequest, RpcResponse, SearchQuery,
-    Summary, encode_rpc_request, strip_hidden,
+    Summary, VoiceTurn, VoiceView, encode_rpc_request, strip_hidden,
 };
 use serde::Serialize;
 use tauri::{AppHandle, State};
@@ -332,4 +332,55 @@ pub async fn export_conversation(
     let dir = export::downloads_dir().map_err(unexpected)?;
     let path = export::write_unique(&dir, &view, english).map_err(unexpected)?;
     Ok(path.display().to_string())
+}
+
+async fn voice(state: &AppState, request: &RpcRequest) -> Reply<VoiceView> {
+    let result = match state.call(request).await? {
+        RpcResponse::Voice(view) => Ok(view),
+        other => Err(DonnaError::unexpected(&other)),
+    };
+    state.status_wake.notify_one();
+    result
+}
+
+#[tauri::command]
+pub async fn voice_status(state: Shared<'_>) -> Reply<VoiceView> {
+    voice(&state, &RpcRequest::VoiceStatus {}).await
+}
+
+/// Push-to-talk pressed: the Core opens the microphone. No audio reaches
+/// this app.
+#[tauri::command]
+pub async fn voice_listen(state: Shared<'_>) -> Reply<VoiceView> {
+    voice(&state, &RpcRequest::VoiceListen {}).await
+}
+
+/// Push-to-talk released: the Core transcribes and sends the transcript as a
+/// message. The frontend follows the returned turn with `chat_follow`.
+#[tauri::command]
+pub async fn voice_submit(
+    state: Shared<'_>,
+    conversation_id: Option<String>,
+    language: String,
+) -> Reply<VoiceTurn> {
+    let request = RpcRequest::VoiceSubmit {
+        conversation_id: conversation_id.map(self::conversation_id).transpose()?,
+        language: self::language(&language)?,
+    };
+    let result = match state.call(&request).await? {
+        RpcResponse::VoiceTurn(turn) => Ok(turn),
+        other => Err(DonnaError::unexpected(&other)),
+    };
+    state.status_wake.notify_one();
+    result
+}
+
+#[tauri::command]
+pub async fn voice_stop(state: Shared<'_>) -> Reply<VoiceView> {
+    voice(&state, &RpcRequest::VoiceStop {}).await
+}
+
+#[tauri::command]
+pub async fn voice_set_muted(state: Shared<'_>, muted: bool) -> Reply<VoiceView> {
+    voice(&state, &RpcRequest::VoiceSetMuted { muted }).await
 }

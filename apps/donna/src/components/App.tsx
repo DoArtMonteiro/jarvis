@@ -1,7 +1,10 @@
 import { useEffect, useRef } from "preact/hooks";
 import {
   SCREENS,
+  beginTalk,
+  cancelListening,
   dismissToast,
+  endTalk,
   getState,
   goTo,
   newConversation,
@@ -9,6 +12,7 @@ import {
   start,
   stopGenerating,
   t,
+  talkSource,
   useStore,
 } from "../lib/store";
 import { CoreScreen } from "./CoreScreen";
@@ -17,12 +21,23 @@ import { Approvals } from "./screens/Approvals";
 import { Chat } from "./screens/Chat";
 import { Home } from "./screens/Home";
 import { System } from "./screens/System";
+import { VoiceAnnouncer } from "./Voice";
 import { Work } from "./screens/Work";
 import { GlobalBand, PresenceAnnouncer, Rail, StatusStrip } from "./Shell";
 
 function onKey(event: KeyboardEvent): void {
   const ctrl = event.ctrlKey || event.metaKey;
   const key = event.key.toLowerCase();
+  if (ctrl && !event.altKey && event.code === "Space") {
+    // Hold to talk; auto-repeat must not reopen the microphone.
+    event.preventDefault();
+    if (!event.repeat) beginTalk("shortcut");
+    return;
+  }
+  if (event.key === "Escape" && cancelListening()) {
+    event.preventDefault();
+    return;
+  }
   if (ctrl && !event.altKey && /^Digit[1-5]$/.test(event.code)) {
     const screen = SCREENS[Number(event.code.slice(5)) - 1];
     if (screen) {
@@ -54,6 +69,16 @@ function onKey(event: KeyboardEvent): void {
   }
 }
 
+function onKeyUp(event: KeyboardEvent): void {
+  if (talkSource() !== "shortcut") return;
+  if (event.code === "Space" || event.key === "Control" || event.key === "Meta") void endTalk();
+}
+
+/** Losing focus loses the release: close the microphone rather than leave it open. */
+function onBlur(): void {
+  if (talkSource() !== null) void endTalk(true);
+}
+
 export function App() {
   const s = useStore();
   const previousView = useRef(s.view);
@@ -61,7 +86,13 @@ export function App() {
   useEffect(() => {
     void start();
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
   }, []);
 
   // After a screen change from the rail, move focus to the new heading so a
@@ -113,6 +144,7 @@ export function App() {
         <StatusStrip />
       </div>
       <PresenceAnnouncer />
+      <VoiceAnnouncer />
       <div class="toasts" role="region" aria-label={t("notifications")}>
         {s.toasts.map((toast) => (
           <div key={toast.id} class="toast" data-tone={toast.tone} role={toast.tone === "error" ? "alert" : "status"}>

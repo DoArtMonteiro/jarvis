@@ -8,10 +8,11 @@ import {
 } from "../../lib/present";
 import { t, useJobsPolling, useStore } from "../../lib/store";
 import { relativeTime } from "../../lib/time";
-import type { JobView } from "../../lib/types";
+import type { JobView, VoiceView } from "../../lib/types";
 import { ScreenHead, Section, StatusTag } from "../ui";
 
 const SOON = ["soonProjects", "soonCalendar", "soonEmail", "soonMemory", "soonVoice", "soonIntegrations"] as const;
+const voiceAvailable = (voice: VoiceView | null): boolean => voice !== null && voice.state !== "disabled";
 
 export function Work() {
   const s = useStore();
@@ -27,7 +28,8 @@ export function Work() {
           <Section id="work-soon" title={t("soonTitle")} class="soon-sec">
             <p class="sec-intro">{t("soonIntro")}</p>
             <ul class="soonlist">
-              {SOON.map((key) => (
+              {/* Voice exists once the Core has it configured; it is no longer "later". */}
+              {SOON.filter((key) => key !== "soonVoice" || !voiceAvailable(s.voice)).map((key) => (
                 <li key={key} class="soonit">
                   <span class="soont">{t(key)}</span>
                   <span class="soonl">{t("soonTag")}</span>

@@ -3,6 +3,7 @@ import { composerBlock } from "../lib/present";
 import { stopGenerating, t, useStore } from "../lib/store";
 import { SendIcon, StopIcon } from "./Icons";
 import { ToneIcon } from "./ui";
+import { VoiceButton, VoiceLine } from "./Voice";
 
 interface ComposerProps {
   id: string;
@@ -28,6 +29,7 @@ export function Composer({ id, value, onChange, onSend, label, placeholder, hint
   // On Home a reply still streaming elsewhere also blocks a new conversation.
   const reason = block ?? (variant === "home" && busy ? "blockBusy" : null);
   const reasonId = `${id}-reason`;
+  const voiceId = `${id}-voice`;
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -71,7 +73,12 @@ export function Composer({ id, value, onChange, onSend, label, placeholder, hint
       ) : (
         <p class="hint">{hint}</p>
       )}
-      {variant === "home" && action}
+      {variant === "home" && (
+        <span class="cacts">
+          <VoiceButton lineId={voiceId} />
+          {action}
+        </span>
+      )}
     </div>
   );
 
@@ -110,10 +117,16 @@ export function Composer({ id, value, onChange, onSend, label, placeholder, hint
             }
           }}
         />
-        {variant === "chat" && action}
+        {variant === "chat" && (
+          <span class="cacts">
+            <VoiceButton lineId={voiceId} />
+            {action}
+          </span>
+        )}
         {variant === "home" && foot}
       </div>
       {variant === "chat" && foot}
+      <VoiceLine id={voiceId} />
     </form>
   );
 }

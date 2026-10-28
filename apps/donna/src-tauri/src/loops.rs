@@ -6,6 +6,7 @@ use std::time::Duration;
 use jarvis_core::rpc::client::Client;
 use jarvis_protocol::{
     ApprovalView, ChatDelta, HealthReport, InferenceView, MessageId, RpcRequest, RpcResponse,
+    VoiceState, VoiceView,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
@@ -14,6 +15,8 @@ use crate::error::DonnaError;
 use crate::state::{AppState, Boot, into_result, locked};
 
 const STATUS_INTERVAL: Duration = Duration::from_secs(2);
+/// Faster cadence while voice is capturing, transcribing or speaking.
+const VOICE_ACTIVE_INTERVAL: Duration = Duration::from_millis(300);
 const RETRY_DELAY: Duration = Duration::from_secs(2);
 const APPROVALS_BUSY_DELAY: Duration = Duration::from_millis(1500);
 const CHAT_WAIT_MS: u32 = 20_000;
@@ -206,6 +209,8 @@ struct StatusEvent {
     health: Option<HealthReport>,
     inference: Option<InferenceView>,
     inference_error: Option<String>,
+    /// None when voice is unavailable (an old Core, or the Core refused).
+    voice: Option<VoiceView>,
 }
 
 impl StatusEvent {
@@ -216,6 +221,7 @@ impl StatusEvent {
             health: None,
             inference: None,
             inference_error: None,
+            voice: None,
         }
     }
 }
@@ -250,6 +256,14 @@ async fn gather(state: &AppState, client: &mut Option<Client>) -> StatusEvent {
         },
         Err(error) => return failure(state, &error.into()),
     };
+    // A refusal means voice is unavailable, not that the Core is down.
+    let voice = match connection.call(&RpcRequest::VoiceStatus {}).await {
+        Ok(response) => match into_result(response) {
+            Ok(RpcResponse::Voice(view)) => Some(view),
+            _ => None,
+        },
+        Err(error) => return failure(state, &error.into()),
+    };
     *client = Some(connection);
     {
         let mut boot = locked(&state.boot);
@@ -263,6 +277,7 @@ async fn gather(state: &AppState, client: &mut Option<Client>) -> StatusEvent {
         health: Some(health),
         inference,
         inference_error,
+        voice,
     }
 }
 
@@ -285,16 +300,63 @@ fn failure(state: &AppState, error: &DonnaError) -> StatusEvent {
     }
 }
 
-/// Poll Health and InferenceStatus and emit `status` every couple of
+fn status_interval(voice: Option<&VoiceView>) -> Duration {
+    match voice.map(|view| view.state) {
+        Some(VoiceState::Listening | VoiceState::Transcribing | VoiceState::Speaking) => {
+            VOICE_ACTIVE_INTERVAL
+        }
+        _ => STATUS_INTERVAL,
+    }
+}
+
+/// Poll Health, InferenceStatus and VoiceStatus and emit `status` every couple of
 /// seconds, or sooner when something asks for a refresh.
 pub async fn status_loop(app: AppHandle, state: Arc<AppState>) {
     let mut client: Option<Client> = None;
     while !state.is_closing() {
         let event = gather(&state, &mut client).await;
+        let interval = status_interval(event.voice.as_ref());
         let _ = app.emit("status", event);
         tokio::select! {
-            () = tokio::time::sleep(STATUS_INTERVAL) => {}
+            () = tokio::time::sleep(interval) => {}
             () = state.status_wake.notified() => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view(state: VoiceState) -> VoiceView {
+        VoiceView {
+            state,
+            muted: false,
+            input: None,
+            output: None,
+            load_ms: None,
+            last_error: None,
+            last_turn: None,
+        }
+    }
+
+    #[test]
+    fn voice_polls_faster_only_while_it_is_active() {
+        for state in [
+            VoiceState::Listening,
+            VoiceState::Transcribing,
+            VoiceState::Speaking,
+        ] {
+            assert_eq!(status_interval(Some(&view(state))), VOICE_ACTIVE_INTERVAL);
+        }
+        for state in [
+            VoiceState::Off,
+            VoiceState::Ready,
+            VoiceState::Failed,
+            VoiceState::Loading,
+        ] {
+            assert_eq!(status_interval(Some(&view(state))), STATUS_INTERVAL);
+        }
+        assert_eq!(status_interval(None), STATUS_INTERVAL);
     }
 }

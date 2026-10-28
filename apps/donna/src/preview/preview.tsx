@@ -113,8 +113,8 @@ const jobs: JobView[] = [
 
 const status: StatusEvent =
   scenario === "offline"
-    ? { core: "unreachable", error: { kind: "unreachable", message: "fixture" }, health: null, inference: null, inference_error: null }
-    : { core: "ok", error: null, health, inference, inference_error: null };
+    ? { core: "unreachable", error: { kind: "unreachable", message: "fixture" }, health: null, inference: null, inference_error: null, voice: null }
+    : { core: "ok", error: null, health, inference, inference_error: null, voice: null };
 
 // Marks the page as the fixture preview; scripts/check-dist.mjs fails the
 // production build if this string is ever bundled.
