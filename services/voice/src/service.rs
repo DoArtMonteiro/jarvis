@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::BufReader;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, SyncSender};
 use std::time::Instant;
 
 use jarvis_protocol::{
@@ -17,6 +17,10 @@ use crate::device::{Capture, default_device_names};
 use crate::engine::{Recognizer, STT_SAMPLE_RATE, Voice, VoiceModel};
 use crate::io::{Frame, Out, failed, read_frame};
 use crate::speaker::Speaker;
+
+/// Commands waiting for the main loop. A full channel blocks the stdin
+/// reader, which holds the Core back instead of growing memory.
+const COMMAND_QUEUE: usize = 64;
 
 /// Exit status after a protocol violation by the Core.
 pub const EXIT_PROTOCOL: i32 = 2;
@@ -146,7 +150,7 @@ enum Event {
 
 /// Reads stdin on its own thread so end-of-input and oversized or invalid
 /// frames end the process at once, even while models load or Whisper runs.
-fn spawn_reader(out: Arc<Out>, events: Sender<Event>) -> std::io::Result<()> {
+fn spawn_reader(out: Arc<Out>, events: SyncSender<Event>) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name("voice-stdin".into())
         .spawn(move || {
@@ -180,7 +184,7 @@ fn die(out: &Out, message: &str) -> ! {
 /// exit status.
 pub fn run() -> i32 {
     let out = Arc::new(Out::stdout());
-    let (tx, rx) = mpsc::channel();
+    let (tx, rx) = mpsc::sync_channel(COMMAND_QUEUE);
     if spawn_reader(Arc::clone(&out), tx.clone()).is_err() {
         out.send(&failed("could not start the input thread", true));
         return EXIT_LOAD;
@@ -224,7 +228,7 @@ impl Service {
         Err(code)
     }
 
-    fn frame(&mut self, message: CoreToVoice, events: &Sender<Event>) -> Result<(), i32> {
+    fn frame(&mut self, message: CoreToVoice, events: &SyncSender<Event>) -> Result<(), i32> {
         match self.phase.accept(message) {
             Err(message) => self.fatal(&message, EXIT_PROTOCOL),
             Ok(Step::Configure {

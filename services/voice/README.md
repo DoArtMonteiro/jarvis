@@ -36,8 +36,8 @@ Kokoro and Piper also read their `espeak-ng-data` folder, which the pin does not
 | --- | --- | --- |
 | Whisper (OpenAI, via sherpa-onnx) | MIT | Multilingual; detects the language itself |
 | Kokoro 82M v1.0 | Apache-2.0 | `af_heart` is speaker 3, `af_bella` 2, `af_nicole` 6, `af_sarah` 9 |
-| Supertonic 3 | MIT (code), OpenRAIL-M (weights) | Speakers 0 to 4 are the female styles F1 to F5, 5 to 9 the male M1 to M5. Portuguese is a generic `pt` |
-| Piper `pt_PT-dii-high`, `pt_PT-miro-high` | CC BY-NC-SA 4.0 | Native European Portuguese, trained on a synthetic dataset; non-commercial |
+| Supertonic 3 | MIT (code), OpenRAIL-M (weights) | Speakers 0 to 4 are the female styles F1 to F5, 5 to 9 the male M1 to M5. Portuguese is a generic `pt`: rejected for Sofia, which must sound European Portuguese |
+| Piper `pt_PT-dii-high`, `pt_PT-miro-high` | CC BY-NC-SA 4.0 | Native European Portuguese, trained on a synthetic dataset; non-commercial. `dii` (female) is Sofia's voice |
 | Piper `pt_PT-tugao-medium` | Dataset CC0 | One European Portuguese speaker |
 
 ## Measurements

@@ -9,6 +9,7 @@
 #![cfg_attr(feature = "inject", allow(dead_code, clippy::drop_non_drop))]
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -19,7 +20,7 @@ use cpal::{FromSample, Sample, SampleFormat, SizedSample, Stream, StreamConfig};
 use jarvis_protocol::VoiceToCore;
 
 use crate::audio::{downmix_into, short_name};
-use crate::io::Out;
+use crate::io::{Out, failed};
 
 /// How long a device may take to open before the helper gives up on it.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
@@ -99,6 +100,8 @@ impl Capture {
                         return;
                     }
                 };
+                // The stream stays open after max_ms (only the appending
+                // stops); the Core closes the microphone with a watchdog.
                 // Hold the stream until told to stop (or the sender is gone).
                 let _ = stop_rx.recv();
                 drop(stream);
@@ -246,6 +249,10 @@ impl std::fmt::Debug for PlayQueue {
     }
 }
 
+/// The most audio the play queue holds, in seconds at the device rate. The
+/// synthesis thread waits for room beyond it.
+pub const MAX_QUEUED_SECONDS: usize = 60;
+
 pub type SharedPlay = Arc<Mutex<PlayQueue>>;
 
 impl PlayQueue {
@@ -258,6 +265,17 @@ impl PlayQueue {
             pos: 0,
             announced: false,
         });
+    }
+
+    /// Samples still waiting to be played.
+    pub fn queued_samples(&self) -> usize {
+        self.items.iter().map(|i| i.data.len() - i.pos).sum()
+    }
+
+    /// Whether `len` more samples fit under `limit`. An empty queue always
+    /// takes one item, so a long text still plays.
+    pub fn has_room(&self, len: usize, limit: usize) -> bool {
+        self.items.is_empty() || self.queued_samples() + len <= limit
     }
 
     /// Drops everything queued, including the item being played.
@@ -307,6 +325,8 @@ pub struct Player {
     tx: Sender<Msg>,
     thread: Option<JoinHandle<()>>,
     rate: u32,
+    /// Set by the stream's error callback (device unplugged, say).
+    broken: Arc<AtomicBool>,
 }
 
 impl std::fmt::Debug for Player {
@@ -325,10 +345,12 @@ impl Player {
         let (tx, rx) = mpsc::channel::<Msg>();
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<u32, String>>(1);
         let callback_tx = tx.clone();
+        let broken = Arc::new(AtomicBool::new(false));
+        let callback_broken = Arc::clone(&broken);
         let thread = std::thread::Builder::new()
             .name("voice-playback".into())
             .spawn(move || {
-                let stream = match open_output(queue, callback_tx) {
+                let stream = match open_output(queue, callback_tx, callback_broken) {
                     Ok((stream, rate)) => {
                         let _ = ready_tx.send(Ok(rate));
                         stream
@@ -349,6 +371,7 @@ impl Player {
                 tx,
                 thread: Some(thread),
                 rate,
+                broken,
             }),
             Ok(Err(message)) => {
                 let _ = thread.join();
@@ -356,6 +379,11 @@ impl Player {
             }
             Err(_) => Err("the speakers did not open (Windows audio unavailable?)".to_owned()),
         }
+    }
+
+    /// Whether the output stream failed; the player must be reopened.
+    pub fn is_broken(&self) -> bool {
+        self.broken.load(Ordering::SeqCst)
     }
 
     /// The device's sample rate; queued audio must be at this rate.
@@ -373,7 +401,11 @@ impl Drop for Player {
     }
 }
 
-fn open_output(queue: SharedPlay, tx: Sender<Msg>) -> Result<(Stream, u32), String> {
+fn open_output(
+    queue: SharedPlay,
+    tx: Sender<Msg>,
+    broken: Arc<AtomicBool>,
+) -> Result<(Stream, u32), String> {
     let device = cpal::default_host()
         .default_output_device()
         .ok_or("no speakers found")?;
@@ -385,9 +417,9 @@ fn open_output(queue: SharedPlay, tx: Sender<Msg>) -> Result<(Stream, u32), Stri
     let format = supported.sample_format();
     let config: StreamConfig = supported.into();
     let stream = match format {
-        SampleFormat::F32 => output_stream::<f32>(&device, &config, channels, queue, tx),
-        SampleFormat::I16 => output_stream::<i16>(&device, &config, channels, queue, tx),
-        SampleFormat::U16 => output_stream::<u16>(&device, &config, channels, queue, tx),
+        SampleFormat::F32 => output_stream::<f32>(&device, &config, channels, queue, tx, &broken),
+        SampleFormat::I16 => output_stream::<i16>(&device, &config, channels, queue, tx, &broken),
+        SampleFormat::U16 => output_stream::<u16>(&device, &config, channels, queue, tx, &broken),
         other => return Err(format!("unsupported speaker sample format {other:?}")),
     }
     .map_err(|e| output_error(&e.to_string()))?;
@@ -405,11 +437,15 @@ fn output_stream<T>(
     channels: usize,
     queue: SharedPlay,
     tx: Sender<Msg>,
+    broken: &Arc<AtomicBool>,
 ) -> Result<Stream, cpal::BuildStreamError>
 where
     T: SizedSample + FromSample<f32>,
 {
     let channels = channels.max(1);
+    let error_queue = Arc::clone(&queue);
+    let error_tx = tx.clone();
+    let broken = Arc::clone(broken);
     let mut mono: Vec<f32> = Vec::new();
     let mut events: Vec<VoiceToCore> = Vec::new();
     device.build_output_stream(
@@ -432,7 +468,14 @@ where
                 let _ = tx.send(Msg::Event(event));
             }
         },
-        |e| eprintln!("speaker stream error: {e}"),
+        move |e| {
+            eprintln!("speaker stream error: {e}");
+            // Report once; the queue is dropped because nothing drains it.
+            if !broken.swap(true, Ordering::SeqCst) {
+                lock(&error_queue).clear();
+                let _ = error_tx.send(Msg::Event(failed("the speakers stopped working", false)));
+            }
+        },
         None,
     )
 }
@@ -499,6 +542,17 @@ mod tests {
         let (mono, events) = pull(&mut queue, 10);
         assert_eq!(mono, vec![0.0; 10]);
         assert!(events.is_empty());
+    }
+
+    #[test]
+    fn room_is_counted_in_unplayed_samples() {
+        let mut queue = PlayQueue::default();
+        assert!(queue.has_room(1000, 10));
+        queue.push(1, 0, vec![0.0; 8]);
+        let _ = pull(&mut queue, 3);
+        assert_eq!(queue.queued_samples(), 5);
+        assert!(queue.has_room(5, 10));
+        assert!(!queue.has_room(6, 10));
     }
 
     #[test]
