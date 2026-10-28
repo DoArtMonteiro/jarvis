@@ -195,7 +195,7 @@ The Core runs on Tokio. A session handles one request at a time: a worker can ne
 ## Not built yet
 
 - Model-backed planning. The local model converses, but it does not plan jobs, call tools or choose actions; the worker's planner is still deterministic.
-- Speech, retrieval and memory. Nothing is remembered between conversations.
+- A wake word, retrieval and memory (push-to-talk voice is ADR 0025). Nothing is remembered between conversations.
 - A model in the worker. The worker has no model and no network; the model is brokered by the Core.
 - More than one worker.
 - Remote access to the model or the desktop client.

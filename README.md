@@ -2,7 +2,7 @@
 
 A local-first agent runtime with a Rust execution core, typed capabilities and Python intelligence workers.
 
-**Status:** M6 desktop and local-inference milestone merged; M7 daily-driver reliability and privacy remains a draft PR awaiting supervised owner acceptance. A long-lived Rust Core supervises an OS-isolated Python worker (Windows AppContainer; Linux Landlock/seccomp), enforces typed capabilities and human approvals, and records decisions in SQLite. The Tauri desktop client communicates through typed RPC. Local language-model conversation runs through the Core without direct tool authority (ADR 0021). Model-backed planning, voice and personal integrations are not yet delivered.
+**Status:** M6 desktop and local-inference milestone merged; M7 daily-driver reliability and privacy remains a draft PR awaiting supervised owner acceptance. A long-lived Rust Core supervises an OS-isolated Python worker (Windows AppContainer; Linux Landlock/seccomp), enforces typed capabilities and human approvals, and records decisions in SQLite. The Tauri desktop client communicates through typed RPC. Local language-model conversation runs through the Core without direct tool authority (ADR 0021). A push-to-talk voice slice (local speech recognition and synthesis in a Core-supervised helper, English and European Portuguese) is proposed in ADR 0025 and awaits review. Model-backed planning, a wake word and personal integrations are not yet delivered.
 
 ## Why it exists
 
@@ -76,7 +76,7 @@ The limits are stated plainly in the [threat model](docs/threat-model.md). The w
 
 ## Planned
 
-- Model-backed planning, then speech and retrieval. The worker keeps no network and no model.
+- Model-backed planning, then retrieval; for voice, a wake word only after push-to-talk is accepted. The worker keeps no network and no model.
 - A dashboard for jobs and approvals on the RPC interface.
 - More tools, each added through the threat model first.
 

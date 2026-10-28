@@ -86,4 +86,4 @@ This repository is public. Write for an engineer reading it for the first time.
 
 ## Out of scope for now
 
-Model routing, model-backed planning or tools for the model, voice, remote access, wake-on-LAN, browser automation, personal application integrations, memory, a WASM plugin runtime, shell execution and deployment. See `docs/decisions/0006-defer-ui-voice-integrations.md`; ADR 0021 amends it for the model-backed conversation and the desktop client only.
+Model routing, model-backed planning or tools for the model, a wake word or any voice capture beyond push-to-talk, remote access, wake-on-LAN, browser automation, personal application integrations, memory, a WASM plugin runtime, shell execution and deployment. See `docs/decisions/0006-defer-ui-voice-integrations.md`; ADR 0021 amends it for the model-backed conversation and the desktop client, and ADR 0025 (proposed) for push-to-talk voice.

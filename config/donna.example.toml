@@ -70,6 +70,43 @@ path = "CHANGE ME: <models>/Huihui-Qwen3.5-9B-abliterated.Q4_K_M.gguf"
 sha256 = "ea1858ef4dc4b648b8dbb44612962a0333e945060dd0545ac0f28d7c4416e4b3"
 gpu_layers = 0
 
+# Push-to-talk voice (ADR 0025). Remove this section to turn voice off. The
+# helper and its models are described in services/voice/README.md. Each
+# sha256 pins every file the helper loads from that folder: run
+# `sha256sum -t <files> | sha256sum` in it, with the files in the order the
+# README lists for the engine.
+[voice]
+helper = "CHANGE ME: <voice>/jarvis-voice.exe"
+threads = 8
+# The helper and its models are unloaded after this long unused.
+idle_unload_ms = 600000
+max_listen_ms = 30000
+
+[voice.stt]
+engine = "whisper"
+dir = "CHANGE ME: <models>/sherpa-onnx-whisper-turbo"
+file = "turbo"
+sha256 = "ae6db5daefbbbd2787848fe28a4e10ad3280dddba5679717903808db9d8bc7cb"
+
+# English: Kokoro v1.0, voice af_heart (speaker 3). Apache-2.0.
+[voice.donna]
+engine = "kokoro"
+dir = "CHANGE ME: <models>/kokoro-multi-lang-v1_0"
+lang = "en-us"
+speaker = 3
+sha256 = "9f5a9cf7313a92aacf9836d705a37e88d801c2b534a87ec16026880174aebb73"
+
+# European Portuguese: Supertonic 3, style F1 (speaker 0). Its Portuguese is
+# a generic "pt"; the native European Portuguese Piper voices (for example
+# pt_PT-dii-high, engine = "piper", file = "pt_PT-dii-high.onnx") are the
+# alternative, licensed for non-commercial use only.
+[voice.sofia]
+engine = "supertonic"
+dir = "CHANGE ME: <models>/sherpa-onnx-supertonic-3-tts-int8-2026-05-11"
+lang = "pt"
+speaker = 0
+sha256 = "bd2fb47be6ef4ded017ba2a552660b2fc60a569d8edaddc7b239994609a38b79"
+
 [policy]
 "system.info" = "allow"
 "filesystem.read.fixture" = "allow"
