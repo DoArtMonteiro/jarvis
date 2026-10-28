@@ -12,6 +12,7 @@ import {
   start,
   stopGenerating,
   t,
+  stopVoiceOnUnload,
   talkSource,
   useStore,
 } from "../lib/store";
@@ -88,10 +89,14 @@ export function App() {
     window.addEventListener("keydown", onKey);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", onBlur);
+    window.addEventListener("pagehide", stopVoiceOnUnload);
+    window.addEventListener("beforeunload", stopVoiceOnUnload);
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
+      window.removeEventListener("pagehide", stopVoiceOnUnload);
+      window.removeEventListener("beforeunload", stopVoiceOnUnload);
     };
   }, []);
 

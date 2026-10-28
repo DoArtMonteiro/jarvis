@@ -9,6 +9,27 @@ export const SHORT_PRESS_MS = 250;
 
 export const isShortPress = (heldMs: number): boolean => heldMs < SHORT_PRESS_MS;
 
+/** Runs async jobs one after another; a failed job does not stop the ones behind it. */
+export function createSerial() {
+  let tail: Promise<unknown> = Promise.resolve();
+  let pending = 0;
+  const done = () => {
+    pending -= 1;
+  };
+  return {
+    run<T>(job: () => Promise<T>): Promise<T> {
+      pending += 1;
+      const result = tail.then(job);
+      tail = result.then(done, done);
+      return result;
+    },
+    /** Jobs queued or running. */
+    get pending(): number {
+      return pending;
+    },
+  };
+}
+
 export type VoiceKind =
   | "hidden"
   | "idle"

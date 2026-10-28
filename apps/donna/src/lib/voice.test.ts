@@ -3,6 +3,7 @@ import { dictionaries } from "./i18n";
 import type { VoiceState, VoiceView } from "./types";
 import {
   SHORT_PRESS_MS,
+  createSerial,
   elapsedSeconds,
   isShortPress,
   voiceAnnouncement,
@@ -107,5 +108,30 @@ describe("voice words", () => {
     expect(elapsedSeconds(1000, 1000)).toBe(0);
     expect(elapsedSeconds(1000, 3999)).toBe(2);
     expect(elapsedSeconds(5000, 1000)).toBe(0);
+  });
+});
+
+describe("createSerial", () => {
+  it("starts each job only after the previous one resolved", async () => {
+    const serial = createSerial();
+    const log: string[] = [];
+    const slow = serial.run(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+      log.push("listen");
+    });
+    const fast = serial.run(async () => void log.push("stop"));
+    expect(serial.pending).toBe(2);
+    await Promise.all([slow, fast]);
+    expect(log).toEqual(["listen", "stop"]);
+    expect(serial.pending).toBe(0);
+  });
+
+  it("keeps running after a job fails", async () => {
+    const serial = createSerial();
+    const failed = serial.run(() => Promise.reject(new Error("boom")));
+    const next = serial.run(() => Promise.resolve(7));
+    await expect(failed).rejects.toThrow("boom");
+    await expect(next).resolves.toBe(7);
+    expect(serial.pending).toBe(0);
   });
 });

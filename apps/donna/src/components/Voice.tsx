@@ -16,6 +16,8 @@ import { elapsedSeconds, voiceAnnouncement, voiceLabelKey, voiceUi, type VoiceKi
 import { MicIcon, StopIcon } from "./Icons";
 import { ToneIcon, useNow } from "./ui";
 
+const NOTICE_KEYS = { short: "voiceHintShort", nothing: "voiceNothing", ready: "voiceHintReady" } as const;
+
 function useVoiceUi() {
   const s = useStore();
   return voiceUi({
@@ -83,7 +85,7 @@ export function VoiceLine({ id }: { id: string }) {
   if (ui.kind === "hidden") return null;
   const key = voiceLabelKey(ui.kind);
   const muted = s.voice?.muted ?? false;
-  const notice = s.voiceNotice === "short" ? "voiceHintShort" : s.voiceNotice === "nothing" ? "voiceNothing" : null;
+  const notice = s.voiceNotice ? NOTICE_KEYS[s.voiceNotice] : null;
   const tone = ui.kind === "failed" ? "danger" : ui.kind === "paused" ? "warn" : null;
   const text = ui.kind === "failed" ? t("voiceFailed", { error: s.voice?.last_error ?? t("voiceFailedUnknown") }) : key ? t(key) : null;
   const active = ui.kind === "listening" || ui.kind === "transcribing" || ui.kind === "loading" || ui.kind === "speaking";
@@ -142,7 +144,7 @@ export function VoiceAnnouncer() {
     say(voiceAnnouncement(before, ui.kind));
   }, [ui.kind]);
   useEffect(() => {
-    if (s.voiceNotice) say(s.voiceNotice === "short" ? "voiceHintShort" : "voiceNothing");
+    if (s.voiceNotice) say(NOTICE_KEYS[s.voiceNotice]);
   }, [s.voiceNotice]);
   return (
     <div class="sr-only" role="status" aria-live="polite">
