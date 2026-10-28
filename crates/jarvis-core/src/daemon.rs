@@ -31,6 +31,7 @@ use crate::session::{SessionContext, SessionEnd, SessionError, run_session};
 use crate::session_agent::{ProcessLauncher, SessionAgent};
 use crate::store::{Store, StoreError};
 use crate::supervisor;
+use crate::voice::Voice;
 
 pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -243,6 +244,18 @@ pub async fn serve_with_executor(
             tokio::spawn(Arc::clone(inference).enforce_retention(inference_stop.clone())),
         )
     });
+    let voice = config
+        .voice
+        .as_ref()
+        .map(|voice_config| Voice::new(voice_config.clone(), inference.clone()));
+    let voice_tasks = voice.as_ref().map(|voice| {
+        (
+            tokio::spawn(
+                Arc::clone(voice).follow_governor(hub.subscribe_governor(), inference_stop.clone()),
+            ),
+            tokio::spawn(Arc::clone(voice).unload_when_idle(inference_stop.clone())),
+        )
+    });
     let rpc_state = Arc::new(RpcState {
         store: store.clone(),
         hub: Arc::clone(&hub),
@@ -251,6 +264,7 @@ pub async fn serve_with_executor(
         started: Instant::now(),
         core_version: CORE_VERSION,
         inference: inference.clone(),
+        voice: voice.clone(),
     });
     let rpc_stop = CancellationToken::new();
     let rpc_task = tokio::spawn(rpc::serve(rpc_state, listener, rpc_stop.clone()));
@@ -286,6 +300,13 @@ pub async fn serve_with_executor(
     if let Some((follower, retention)) = inference_tasks {
         let _ = follower.await;
         let _ = retention.await;
+    }
+    if let Some((follower, idle)) = voice_tasks {
+        let _ = follower.await;
+        let _ = idle.await;
+    }
+    if let Some(voice) = &voice {
+        voice.shutdown().await;
     }
     if let Some(inference) = &inference {
         inference.shutdown().await;

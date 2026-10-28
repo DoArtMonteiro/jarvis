@@ -176,7 +176,7 @@ gpu_layers = 0
     }
 
     fn call(&self, mut request: Value) -> Value {
-        request["rpc"] = json!(4);
+        request["rpc"] = json!(jarvis_protocol::RpcVersion::CURRENT.0);
         self.raw(&request.to_string())
     }
 
@@ -370,15 +370,15 @@ fn the_chat_operations_decode_strictly() {
 
     let refused = [
         // Unknown fields, missing fields, wrong types and empty text.
-        r#"{"rpc":4,"type":"chat_send","conversation_id":null,"text":"hi","language":"en","tools":[]}"#,
-        r#"{"rpc":4,"type":"chat_send","text":"hi","language":"en"}"#,
-        r#"{"rpc":4,"type":"chat_send","conversation_id":null,"text":"","language":"en"}"#,
-        r#"{"rpc":4,"type":"chat_send","conversation_id":null,"text":"hi","language":"klingon"}"#,
-        r#"{"rpc":4,"type":"chat_poll","turn_id":"x","cursor":0,"wait_ms":0}"#,
-        r#"{"rpc":4,"type":"chat_poll","turn_id":"01928f5e-7c41-7a80-a192-adbecfd0e1f2","cursor":-1,"wait_ms":0}"#,
-        r#"{"rpc":4,"type":"set_retention","days":"7"}"#,
-        r#"{"rpc":4,"type":"set_retention","days":7,"force":true}"#,
-        r#"{"rpc":4,"type":"chat_cancel","turn_id":null}"#,
+        r#"{"rpc":5,"type":"chat_send","conversation_id":null,"text":"hi","language":"en","tools":[]}"#,
+        r#"{"rpc":5,"type":"chat_send","text":"hi","language":"en"}"#,
+        r#"{"rpc":5,"type":"chat_send","conversation_id":null,"text":"","language":"en"}"#,
+        r#"{"rpc":5,"type":"chat_send","conversation_id":null,"text":"hi","language":"klingon"}"#,
+        r#"{"rpc":5,"type":"chat_poll","turn_id":"x","cursor":0,"wait_ms":0}"#,
+        r#"{"rpc":5,"type":"chat_poll","turn_id":"01928f5e-7c41-7a80-a192-adbecfd0e1f2","cursor":-1,"wait_ms":0}"#,
+        r#"{"rpc":5,"type":"set_retention","days":"7"}"#,
+        r#"{"rpc":5,"type":"set_retention","days":7,"force":true}"#,
+        r#"{"rpc":5,"type":"chat_cancel","turn_id":null}"#,
     ];
     for frame in refused {
         let reply = chat.raw(frame);

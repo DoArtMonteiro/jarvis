@@ -30,6 +30,7 @@ use crate::framing::{Frame, FrameReader};
 use crate::hub::Hub;
 use crate::inference::{Inference, InferenceError};
 use crate::store::{ApprovalError, JobRecord, Store, StoreError, now_ms};
+use crate::voice::{Voice, VoiceError};
 use transport::Stream;
 pub use transport::{Endpoint, Listener, Peer};
 
@@ -48,6 +49,8 @@ pub struct RpcState {
     pub core_version: &'static str,
     /// The local model, when configured (ADR 0021).
     pub inference: Option<Arc<Inference>>,
+    /// Push-to-talk, when configured (ADR 0025).
+    pub voice: Option<Arc<Voice>>,
 }
 
 /// Accept connections until `stop` is cancelled, then wait briefly for the
@@ -174,6 +177,13 @@ fn refusal(state: &RpcState, peer: &Peer) -> Option<&'static str> {
         .is_some_and(|inference| inference.is_server_process(pid))
     {
         return Some("connections from the model server are not allowed");
+    }
+    if state
+        .voice
+        .as_ref()
+        .is_some_and(|voice| voice.is_helper_process(pid))
+    {
+        return Some("connections from the voice helper are not allowed");
     }
     #[cfg(unix)]
     if peer.uid != Some(jarvis_sandbox::current_uid()) {
@@ -348,9 +358,51 @@ async fn handle(state: &RpcState, request: RpcRequest, peer: &Peer) -> RpcRespon
                 ))
             }
         }
+        voice @ (RpcRequest::VoiceStatus {}
+        | RpcRequest::VoiceListen {}
+        | RpcRequest::VoiceSubmit { .. }
+        | RpcRequest::VoiceStop {}
+        | RpcRequest::VoiceSetMuted { .. }) => voice_request(state, voice).await,
         chat => chat_request(state, chat).await,
     };
     result.unwrap_or_else(RpcResponse::Error)
+}
+
+/// Push-to-talk (ADR 0025). A transcript becomes a chat message, which
+/// reaches only the model; nothing here runs a tool.
+async fn voice_request(state: &RpcState, request: RpcRequest) -> Result<RpcResponse, RpcError> {
+    let Some(voice) = state.voice.as_ref() else {
+        return Err(RpcError::new(
+            RpcErrorCode::Unavailable,
+            "voice is not configured",
+        ));
+    };
+    let response = match request {
+        RpcRequest::VoiceStatus {} => RpcResponse::Voice(voice.status()),
+        RpcRequest::VoiceListen {} => RpcResponse::Voice(voice.listen().await?),
+        RpcRequest::VoiceSubmit {
+            conversation_id,
+            language,
+        } => RpcResponse::VoiceTurn(voice.submit(conversation_id, language).await?),
+        RpcRequest::VoiceStop {} => RpcResponse::Voice(voice.stop().await),
+        RpcRequest::VoiceSetMuted { muted } => RpcResponse::Voice(voice.set_muted(muted).await),
+        _ => {
+            return Err(RpcError::new(RpcErrorCode::Internal, "not a voice request"));
+        }
+    };
+    Ok(response)
+}
+
+impl From<VoiceError> for RpcError {
+    fn from(error: VoiceError) -> Self {
+        match error {
+            VoiceError::Chat(chat) => chat.into(),
+            VoiceError::NotListening => RpcError::new(RpcErrorCode::Conflict, error.to_string()),
+            VoiceError::Paused | VoiceError::Unavailable(_) => {
+                RpcError::new(RpcErrorCode::Unavailable, error.to_string())
+            }
+        }
+    }
 }
 
 /// Queue a job, unless the worker has failed for good, and wake the session
@@ -583,6 +635,7 @@ mod tests {
             started: Instant::now(),
             core_version: "test",
             inference: None,
+            voice: None,
         }
     }
 

@@ -8,7 +8,7 @@
 //! request being approved.
 //!
 //! ```json
-//! {"rpc":4,"type":"approve","approval_id":"…","fingerprint":"…"}
+//! {"rpc":5,"type":"approve","approval_id":"…","fingerprint":"…"}
 //! ```
 
 use std::collections::BTreeMap;
@@ -22,6 +22,7 @@ use crate::chat::{
     InferenceView, SearchQuery,
 };
 use crate::message::decode_versioned;
+use crate::voice::{VoiceTurn, VoiceView};
 use crate::{
     ApprovalId, ApprovalStatus, Capability, ConversationId, DecodeError, Fingerprint, Goal, JobId,
     JobStatus, MessageId, ProtocolVersion, RequestId, Summary, TaskId, ToolName,
@@ -35,7 +36,7 @@ use crate::{
 pub struct RpcVersion(pub u32);
 
 impl RpcVersion {
-    pub const CURRENT: Self = Self(4);
+    pub const CURRENT: Self = Self(5);
 }
 
 impl fmt::Display for RpcVersion {
@@ -148,6 +149,26 @@ pub enum RpcRequest {
     SubmitClipboardJob {
         text: ClipboardText,
     },
+    /// Push-to-talk (ADR 0025).
+    VoiceStatus {},
+    /// Push-to-talk pressed: open the microphone. Starts the voice helper if
+    /// it is not running. Any reply being spoken is silenced first.
+    VoiceListen {},
+    /// Push-to-talk released: close the microphone, transcribe what was
+    /// said and send it as a message, like `chat_send`. The reply is spoken
+    /// as it is written unless voice is muted. `language` is the person's
+    /// setting; `auto` follows the language that was heard.
+    VoiceSubmit {
+        #[serde(deserialize_with = "Option::deserialize")]
+        conversation_id: Option<ConversationId>,
+        language: ChatLanguage,
+    },
+    /// Close the microphone without sending anything, and stop speaking.
+    VoiceStop {},
+    /// Mute or unmute spoken replies. Muting stops a reply being spoken.
+    VoiceSetMuted {
+        muted: bool,
+    },
 }
 
 /// Replies from the Core.
@@ -174,6 +195,8 @@ pub enum RpcResponse {
         conversations: u32,
     },
     Inference(InferenceView),
+    Voice(VoiceView),
+    VoiceTurn(VoiceTurn),
     Error(RpcError),
 }
 
@@ -422,37 +445,37 @@ mod tests {
             fingerprint: Fingerprint::from_digest(&[7; 32]),
         };
         let bytes = encode_rpc_request(&request).unwrap();
-        assert!(bytes.starts_with(br#"{"rpc":4,"type":"approve""#));
+        assert!(bytes.starts_with(br#"{"rpc":5,"type":"approve""#));
         assert_eq!(decode_rpc_request(&bytes).unwrap(), request);
         let health = encode_rpc_request(&RpcRequest::Health {}).unwrap();
-        assert_eq!(health, br#"{"rpc":4,"type":"health"}"#);
+        assert_eq!(health, br#"{"rpc":5,"type":"health"}"#);
     }
 
     #[test]
     fn requests_are_strict() {
         for value in [
-            json!({"rpc": 4, "type": "health", "extra": true}),
-            json!({"rpc": 4, "type": "run_command", "command": "id"}),
-            json!({"rpc": 4, "type": "submit_job"}),
-            json!({"rpc": 4, "type": "submit_job", "goal": ""}),
-            json!({"rpc": 4, "type": "submit_job", "goal": "a\nb"}),
-            json!({"rpc": 4, "type": "get_job", "job_id": JobId::new()}),
-            json!({"rpc": 4, "type": "approve", "approval_id": ApprovalId::new()}),
-            json!({"rpc": 4, "type": "approve", "approval_id": ApprovalId::new(),
+            json!({"rpc": 5, "type": "health", "extra": true}),
+            json!({"rpc": 5, "type": "run_command", "command": "id"}),
+            json!({"rpc": 5, "type": "submit_job"}),
+            json!({"rpc": 5, "type": "submit_job", "goal": ""}),
+            json!({"rpc": 5, "type": "submit_job", "goal": "a\nb"}),
+            json!({"rpc": 5, "type": "get_job", "job_id": JobId::new()}),
+            json!({"rpc": 5, "type": "approve", "approval_id": ApprovalId::new()}),
+            json!({"rpc": 5, "type": "approve", "approval_id": ApprovalId::new(),
                    "fingerprint": "abc"}),
-            json!({"rpc": 4, "type": "approve", "approval_id": ApprovalId::new(),
+            json!({"rpc": 5, "type": "approve", "approval_id": ApprovalId::new(),
                    "fingerprint": "a".repeat(64), "approved": true}),
             json!({"protocol": 2, "type": "health"}),
         ] {
             let error = decode_rpc_request(&frame(value.clone())).unwrap_err();
             assert_eq!(error.code(), crate::ErrorCode::MalformedFrame, "{value}");
         }
-        for old in [1, 2, 3, 5] {
+        for old in [1, 2, 3, 4, 6] {
             let error =
                 decode_rpc_request(&frame(json!({"rpc": old, "type": "health"}))).unwrap_err();
             assert!(matches!(
                 error,
-                DecodeError::UnsupportedVersion { found, expected: 4, .. } if found == old
+                DecodeError::UnsupportedVersion { found, expected: 5, .. } if found == old
             ));
         }
     }

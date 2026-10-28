@@ -1,5 +1,5 @@
 {
-  "rpc": 4,
+  "rpc": 5,
   "type": "list_approvals",
   "wait_ms": 30000
 }
