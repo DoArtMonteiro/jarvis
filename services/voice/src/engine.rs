@@ -89,18 +89,22 @@ impl Voice {
         };
         let (speaker, lang) = match model {
             VoiceModel::Kokoro { dir, lang, speaker } => {
-                let lexicon = if lang.starts_with("en-gb") {
-                    "lexicon-gb-en.txt"
+                // British English reads the British lexicon; words missing
+                // from it fall back to espeak-ng, whose plain "en" voice is
+                // British (sherpa-onnx refuses "en-gb" itself).
+                let (lexicon, espeak) = if lang.starts_with("en-gb") {
+                    ("lexicon-gb-en.txt", "en".to_owned())
                 } else {
-                    "lexicon-us-en.txt"
+                    ("lexicon-us-en.txt", lang.clone())
                 };
                 config.kokoro = OfflineTtsKokoroModelConfig {
-                    model: Some(file(dir, "model.int8.onnx").or_else(|_| file(dir, "model.onnx"))?),
+                    // The file the Core pins: model.onnx, never a sibling.
+                    model: Some(file(dir, "model.onnx")?),
                     voices: Some(file(dir, "voices.bin")?),
                     tokens: Some(file(dir, "tokens.txt")?),
                     data_dir: Some(folder(dir, "espeak-ng-data")?),
                     lexicon: Some(file(dir, lexicon)?),
-                    lang: Some(lang.clone()),
+                    lang: Some(espeak),
                     length_scale: 1.0,
                     ..Default::default()
                 };

@@ -246,8 +246,8 @@ Build the helper (`services/voice/README.md`), pin its models in the configurati
 
 **A spoken turn, in each language**
 
-- Hold, say a short question in English, release. The transcript appears as your message, the reply streams, and Donna says it while it is still being written. Record the release-to-first-sound time the System screen shows.
-- Same in European Portuguese: Sofia answers in Portuguese. Then, in Portuguese, ask for an answer in English ("responde em inglês ..."): the reply is in English and Donna says it.
+- Hold, say a short question in English, release. The transcript appears as your message, the reply streams, and Donna says it while it is still being written, in a British voice (`bf_isabella`: "schedule" with a soft *sh*, no *r* at the end of "water"). Record the release-to-first-sound time the System screen shows.
+- Same in European Portuguese: Sofia answers in Portuguese. Without `[voice.sofia]`, the Portuguese reply appears on screen and nothing is said. Then, in Portuguese, ask for an answer in English ("responde em inglês ..."): the reply is in English and Donna says it.
 - A follow-up question that refers to the previous one is answered in context (same conversation).
 - Press Stop (or Escape, or press to talk again) while a reply is spoken: speech stops at once. Mute spoken replies: the next spoken question gets a reply on screen only.
 - Hold without speaking, then release: nothing is sent and the app says nothing was heard. A tap shorter than a quarter of a second sends nothing.

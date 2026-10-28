@@ -88,13 +88,14 @@ dir = "CHANGE ME: <models>/sherpa-onnx-whisper-turbo"
 file = "turbo"
 sha256 = "ae6db5daefbbbd2787848fe28a4e10ad3280dddba5679717903808db9d8bc7cb"
 
-# English: Kokoro v1.0, voice af_heart (speaker 3). Apache-2.0.
+# English: Kokoro v1.0, British female "bf_isabella" (speaker 22), read with
+# the British lexicon ("en-gb"). Apache-2.0. Donna's voice for Voice V1.
 [voice.donna]
 engine = "kokoro"
 dir = "CHANGE ME: <models>/kokoro-multi-lang-v1_0"
-lang = "en-us"
-speaker = 3
-sha256 = "9f5a9cf7313a92aacf9836d705a37e88d801c2b534a87ec16026880174aebb73"
+lang = "en-gb"
+speaker = 22
+sha256 = "d1af7cbecc9f01829fd99c2c2c3b85f0497df2a06541707340f10f61760d7782"
 
 # European Portuguese: the native PT-PT female Piper voice "dii" (high),
 # from OpenVoiceOS, CC BY-NC-SA 4.0 (non-commercial use only). Sofia must

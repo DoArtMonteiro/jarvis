@@ -10,7 +10,11 @@
 //! voice and is reported as such.
 //!
 //! ```text
-//! voice_turn <config> [--conversation <id>] [--hold-ms <ms>] [-- <say.exe> <args...>]
+//! voice_turn <config> [--conversation <id>] [--hold-ms <ms>] [--interrupt stop|mute]
+//!            [-- <say.exe> <args...>]
+//!
+//! `--interrupt` sends `voice_stop` (or mutes) 1.5 s after the reply starts
+//! being spoken, and reports how long the Core took to leave `speaking`.
 //! ```
 
 use std::path::PathBuf;
@@ -35,6 +39,7 @@ async fn main() -> Result<(), String> {
     let mut conversation: Option<ConversationId> = None;
     let mut hold = Duration::from_millis(6000);
     let mut speaker: Vec<String> = Vec::new();
+    let mut interrupt: Option<String> = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--conversation" => {
@@ -48,6 +53,7 @@ async fn main() -> Result<(), String> {
                     .ok_or("--hold-ms needs a number")?;
                 hold = Duration::from_millis(ms);
             }
+            "--interrupt" => interrupt = Some(args.next().ok_or("--interrupt needs stop|mute")?),
             "--" => speaker.extend(args.by_ref()),
             other => return Err(format!("unknown argument {other}")),
         }
@@ -123,13 +129,36 @@ async fn main() -> Result<(), String> {
     }
     println!("reply: {reply:?}");
     let mut spoke = false;
+    let mut speaking_since: Option<Instant> = None;
+    let mut interrupted: Option<Instant> = None;
     loop {
         let RpcResponse::Voice(view) = call(&mut client, RpcRequest::VoiceStatus {}).await? else {
             return Err("unexpected reply to voice_status".into());
         };
         if view.state == VoiceState::Speaking {
             spoke = true;
+            let since = *speaking_since.get_or_insert_with(Instant::now);
+            if let Some(how) = interrupt.as_deref()
+                && interrupted.is_none()
+                && since.elapsed() >= Duration::from_millis(1500)
+            {
+                let request = match how {
+                    "mute" => RpcRequest::VoiceSetMuted { muted: true },
+                    _ => RpcRequest::VoiceStop {},
+                };
+                interrupted = Some(Instant::now());
+                let RpcResponse::Voice(after) = call(&mut client, request).await? else {
+                    return Err("unexpected reply to the interruption".into());
+                };
+                stamp(&format!("{how} sent; state now {:?}", after.state));
+            }
         } else {
+            if let Some(at) = interrupted {
+                println!(
+                    "speech ended {} ms after the interruption",
+                    at.elapsed().as_millis()
+                );
+            }
             stamp(&format!("voice {:?}", view.state));
             if let Some(stats) = view.last_turn {
                 println!(

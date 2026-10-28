@@ -35,7 +35,7 @@ Kokoro and Piper also read their `espeak-ng-data` folder, which the pin does not
 | Model | Licence | Note |
 | --- | --- | --- |
 | Whisper (OpenAI, via sherpa-onnx) | MIT | Multilingual; detects the language itself |
-| Kokoro 82M v1.0 | Apache-2.0 | `af_heart` is speaker 3, `af_bella` 2, `af_nicole` 6, `af_sarah` 9 |
+| Kokoro 82M v1.0 | Apache-2.0 | Donna is `bf_isabella`, speaker 22, with `lang = "en-gb"` (British lexicon). Speakers 0 to 10 are the American female voices, 20 to 23 the British (`bf_alice`, `bf_emma`, `bf_isabella`, `bf_lily`) |
 | Supertonic 3 | MIT (code), OpenRAIL-M (weights) | Speakers 0 to 4 are the female styles F1 to F5, 5 to 9 the male M1 to M5. Portuguese is a generic `pt`: rejected for Sofia, which must sound European Portuguese |
 | Piper `pt_PT-dii-high`, `pt_PT-miro-high` | CC BY-NC-SA 4.0 | Native European Portuguese, trained on a synthetic dataset; non-commercial. `dii` (female) is Sofia's voice |
 | Piper `pt_PT-tugao-medium` | Dataset CC0 | One European Portuguese speaker |
@@ -46,6 +46,7 @@ On a Ryzen 7 7800X3D, CPU only, 8 threads, Windows 11 (`examples/bench.rs`, the 
 
 | Voice | Load | First sentence | RTF | Memory | WER |
 | --- | --- | --- | --- | --- | --- |
+| Kokoro v1.0 fp32 `bf_isabella` (en-gb) | 0.9 s | 1.6 s | 0.25 | ~790 MB | not measured |
 | Kokoro v1.0 fp32 `af_heart` | 0.9 s | 1.3 s | 0.26 | ~790 MB | 0.06 |
 | Kokoro v1.0 int8 `af_heart` | 1.0 s | 4.9 s | 1.01 | ~590 MB | 0.06 |
 | Supertonic 3 `en` F1 | 0.5 s | 1.2 s | 0.21 | ~560 MB | 0.03 |
