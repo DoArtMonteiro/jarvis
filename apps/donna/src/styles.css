@@ -394,16 +394,18 @@ kbd {
   letter-spacing: 0.01em;
   color: var(--ivory-3);
 }
+/* Wraps instead of truncating: the state is never cut short. */
 .presence {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
-  white-space: nowrap;
+  line-height: 1.35;
 }
 .presence svg {
   width: 13px;
   height: 13px;
   flex: none;
+  margin-top: 1px;
 }
 .presence[data-tone="ok"] svg {
   color: var(--ok);
@@ -1639,7 +1641,7 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 .thread {
   display: grid;
-  gap: 38px;
+  gap: 34px;
 }
 .msg {
   display: grid;
@@ -1661,6 +1663,33 @@ input[type="search"]::-webkit-search-cancel-button {
 .who .time {
   font-variant-numeric: tabular-nums;
 }
+.who-stats {
+  margin-left: auto;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+/* The person's turns are short notes set to the right; Donna's replies keep
+   the full reading measure on the left, with a brass margin rule. */
+.msg[data-role="user"] {
+  justify-items: end;
+}
+.msg[data-role="assistant"] {
+  position: relative;
+  padding-left: 22px;
+}
+.msg[data-role="assistant"]::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 20px;
+  bottom: 4px;
+  width: 1px;
+  background: linear-gradient(180deg, rgba(184, 149, 90, 0.75), rgba(184, 149, 90, 0.08));
+}
+.msg[data-role="assistant"] > .who {
+  margin-left: -22px;
+}
 .who[data-role="assistant"] > span:first-child {
   color: var(--accent-ink);
 }
@@ -1673,9 +1702,12 @@ input[type="search"]::-webkit-search-cancel-button {
   flex: none;
 }
 .u {
-  padding: 13px 18px;
-  background: var(--paper-lo);
-  border-radius: var(--r);
+  max-width: min(560px, 85%);
+  padding: 11px 16px;
+  border: 1px solid var(--paper-line);
+  border-radius: 12px 12px 3px 12px;
+  background: var(--paper-hi);
+  box-shadow: 0 8px 20px -16px rgba(35, 29, 22, 0.45);
   font-size: 15.5px;
   line-height: 1.55;
   color: var(--ink);
@@ -1874,15 +1906,24 @@ input[type="search"]::-webkit-search-cancel-button {
   display: grid;
   gap: 12px;
   margin-top: 6px;
-  padding: 16px 18px;
+  padding: 16px 20px 18px;
   border: 1px solid var(--paper-line);
-  border-radius: var(--r);
+  border-top: 2px solid var(--brass);
+  border-radius: 2px 2px var(--r) var(--r);
   background: var(--paper-hi);
+  box-shadow: 0 14px 28px -22px rgba(35, 29, 22, 0.55);
 }
 .proposal-title {
-  font-size: 14px;
-  font-weight: 600;
+  font: italic 400 15px/1.4 var(--serif);
   color: var(--ink-2);
+}
+/* The exact text, set off by a rule rather than a second box. */
+.proposal .quote {
+  padding: 2px 0 2px 14px;
+  border: 0;
+  border-left: 2px solid var(--paper-line-2);
+  border-radius: 0;
+  background: none;
 }
 .quote {
   max-height: 300px;

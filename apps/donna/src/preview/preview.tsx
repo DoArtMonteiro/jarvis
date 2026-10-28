@@ -1,7 +1,8 @@
 // Development preview: the real app against a scripted, in-browser stand-in
 // for the Tauri commands, so each screen can be seen and screenshotted with
 // `npm run dev` and /preview.html?s=<scenario>. Every value below is a fixture
-// and nothing here is part of the production build (vite builds index.html).
+// and nothing here is part of the production build: vite builds index.html, and
+// scripts/check-dist.mjs fails the build if any of it gets in.
 
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
@@ -115,6 +116,9 @@ const status: StatusEvent =
     ? { core: "unreachable", error: { kind: "unreachable", message: "fixture" }, health: null, inference: null, inference_error: null }
     : { core: "ok", error: null, health, inference, inference_error: null };
 
+// Marks the page as the fixture preview; scripts/check-dist.mjs fails the
+// production build if this string is ever bundled.
+document.documentElement.dataset.preview = "donna-preview-fixture";
 (globalThis as { isTauri?: boolean }).isTauri = true;
 mockWindows("main");
 mockIPC(

@@ -83,7 +83,6 @@ export interface State {
   turnErrors: Record<string, string>;
   proposals: Record<string, ProposalState>;
   toasts: Toast[];
-  announcement: string;
   contextError: string | null;
   /** The composer texts; kept here so they survive screen changes. */
   draft: string;
@@ -147,7 +146,6 @@ function initialState(): State {
     turnErrors: {},
     proposals: {},
     toasts: [],
-    announcement: "",
     contextError: null,
     draft: "",
     homeDraft: "",
@@ -519,7 +517,6 @@ async function finishTurn(
   } else {
     setState({ streaming: null });
   }
-  setState({ announcement: t("doneAnnouncement") });
   const epoch = turnEpoch;
   if (id && state.activeId === id) {
     try {

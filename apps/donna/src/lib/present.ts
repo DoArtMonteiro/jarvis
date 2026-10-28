@@ -103,6 +103,7 @@ export type PresenceKind =
   | "thinking"
   | "writing"
   | "loading"
+  | "unloaded"
   | "nomodel"
   | "failed"
   | "ready";
@@ -122,6 +123,7 @@ const PRESENCE: Record<PresenceKind, StatusMeta> = {
   thinking: { tone: "pending", key: "presenceThinking" },
   writing: { tone: "pending", key: "presenceWriting" },
   loading: { tone: "pending", key: "presenceLoading" },
+  unloaded: { tone: "mute", key: "presenceUnloaded" },
   nomodel: { tone: "mute", key: "presenceNoModel" },
   failed: { tone: "danger", key: "presenceFailed" },
   ready: { tone: "ok", key: "presenceReady" },
@@ -144,11 +146,22 @@ export function presence(input: PresenceInput): StatusMeta & { kind: PresenceKin
     // A reply the Core is still generating that this window is not following.
     if (inference?.state === "generating") return "writing";
     if (inference?.state === "loading") return "loading";
-    if (!inference || inference.state === "unloaded" || inference.state === "disabled") return "nomodel";
+    if (inference?.state === "unloaded") return "unloaded";
+    if (!inference || inference.state === "disabled") return "nomodel";
     if (inference.state === "failed") return "failed";
     return "ready";
   })();
   return { kind, ...PRESENCE[kind] };
+}
+
+/**
+ * Whether a change of presence is read out by the shared live region. The
+ * bands already announce a lost Core and a game pause, so those (and the
+ * reconnecting step between them) are left to the bands.
+ */
+export function announcesPresence(previous: PresenceKind, next: PresenceKind): boolean {
+  if (previous === next) return false;
+  return next !== "offline" && next !== "paused" && next !== "connecting";
 }
 
 /**

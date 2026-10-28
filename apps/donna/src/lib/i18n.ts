@@ -213,7 +213,9 @@ export const pt = {
   presenceConnecting: "A ligar…",
   presencePaused: "Em pausa — jogo a correr",
   presenceLoading: "A carregar o modelo…",
+  presenceUnloaded: "Modelo fora da memória",
   presenceNoModel: "Sem modelo",
+  presenceAnnouncement: "Donna: {state}",
   presenceFailed: "Modelo falhou",
   presenceOffline: "Sem ligação",
   railHint: "Ctrl+1–5 muda de ecrã · Ctrl+N começa uma conversa",
@@ -223,7 +225,6 @@ export const pt = {
 
   // Status strip and bands
   stripLabel: "Estado da máquina",
-  stripModel: "Modelo",
   stripSpeed: "Velocidade",
   stripGovernor: "Governador",
   stripCore: "Core",
@@ -623,7 +624,9 @@ export const en: Record<StringKey, string> = {
   presenceConnecting: "Connecting…",
   presencePaused: "Paused — game running",
   presenceLoading: "Loading the model…",
+  presenceUnloaded: "Model unloaded",
   presenceNoModel: "No model",
+  presenceAnnouncement: "Donna: {state}",
   presenceFailed: "Model failed",
   presenceOffline: "Disconnected",
   railHint: "Ctrl+1–5 switches screens · Ctrl+N starts a conversation",
@@ -633,7 +636,6 @@ export const en: Record<StringKey, string> = {
 
   // Status strip and bands
   stripLabel: "Machine status",
-  stripModel: "Model",
   stripSpeed: "Speed",
   stripGovernor: "Governor",
   stripCore: "Core",

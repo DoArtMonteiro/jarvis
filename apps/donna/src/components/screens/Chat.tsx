@@ -199,9 +199,6 @@ export function Chat() {
             placeholder={t("composerPlaceholder")}
             hint={t("composerHint")}
           />
-          <div class="sr-only" role="status" aria-live="polite">
-            {s.announcement}
-          </div>
         </div>
       </section>
       <DeleteDialog pending={confirmDelete} onClose={() => setConfirmDelete(null)} />
@@ -335,7 +332,7 @@ function Suggestions() {
   );
 }
 
-function Who({ role, at }: { role: MessageView["role"]; at: string | null }) {
+function Who({ role, at, stats }: { role: MessageView["role"]; at: string | null; stats?: MessageView["stats"] }) {
   const s = useStore();
   const time = at ? formatClock(at, s.lang) : "";
   return (
@@ -346,24 +343,28 @@ function Who({ role, at }: { role: MessageView["role"]; at: string | null }) {
           {time}
         </time>
       )}
+      {/* The reply's speed sits in its byline, out of the way of the text. */}
+      {stats && (
+        <span class="who-stats">
+          {t("statsLine", { tps: formatTps(stats.tokens_per_second_x10, s.lang), ms: stats.first_token_ms })}
+        </span>
+      )}
     </p>
   );
 }
 
 function Message({ message, isLastAssistant }: { message: MessageView; isLastAssistant: boolean }) {
-  const s = useStore();
   if (message.role === "user") {
     return (
-      <article class="msg" aria-label={t("you")}>
+      <article class="msg" data-role="user" aria-label={t("you")}>
         <Who role="user" at={message.created_at} />
         <p class="u">{message.content}</p>
       </article>
     );
   }
-  const stats = message.stats;
   return (
-    <article class="msg" aria-label={t("donna")}>
-      <Who role="assistant" at={message.created_at} />
+    <article class="msg" data-role="assistant" aria-label={t("donna")}>
+      <Who role="assistant" at={message.created_at} stats={message.stats} />
       <div class="d">
         <Markdown text={message.content} />
       </div>
@@ -371,22 +372,12 @@ function Message({ message, isLastAssistant }: { message: MessageView; isLastAss
       {message.proposal && message.status === "complete" && (
         <ProposalCard messageId={message.message_id} text={message.proposal} />
       )}
-      {(stats || isLastAssistant) && (
+      {isLastAssistant && (
         <div class="stats">
-          {stats && (
-            <span>
-              {t("statsLine", {
-                tps: formatTps(stats.tokens_per_second_x10, s.lang),
-                ms: stats.first_token_ms,
-              })}
-            </span>
-          )}
-          {isLastAssistant && (
-            <button type="button" class="btn ghost" onClick={() => void regenerate()}>
-              <RefreshIcon />
-              {t("regenerate")}
-            </button>
-          )}
+          <button type="button" class="btn ghost" onClick={() => void regenerate()}>
+            <RefreshIcon />
+            {t("regenerate")}
+          </button>
         </div>
       )}
     </article>
@@ -429,7 +420,7 @@ function Outcome({ message }: { message: MessageView }) {
 
 function StreamingMessage({ text }: { text: string }) {
   return (
-    <article class="msg" aria-label={t("donna")} aria-busy="true">
+    <article class="msg" data-role="assistant" aria-label={t("donna")} aria-busy="true">
       <Who role="assistant" at={null} />
       {text === "" ? (
         <div class="thinking" role="img" aria-label={t("streamingLabel")}>

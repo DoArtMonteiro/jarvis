@@ -18,7 +18,7 @@ import { Chat } from "./screens/Chat";
 import { Home } from "./screens/Home";
 import { System } from "./screens/System";
 import { Work } from "./screens/Work";
-import { GlobalBand, Rail, StatusStrip } from "./Shell";
+import { GlobalBand, PresenceAnnouncer, Rail, StatusStrip } from "./Shell";
 
 function onKey(event: KeyboardEvent): void {
   const ctrl = event.ctrlKey || event.metaKey;
@@ -112,6 +112,7 @@ export function App() {
         </main>
         <StatusStrip />
       </div>
+      <PresenceAnnouncer />
       <div class="toasts" role="region" aria-label={t("notifications")}>
         {s.toasts.map((toast) => (
           <div key={toast.id} class="toast" data-tone={toast.tone} role={toast.tone === "error" ? "alert" : "status"}>

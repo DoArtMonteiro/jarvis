@@ -18,6 +18,7 @@ import {
   jobStatusMeta,
   jobSummaryParts,
   presence,
+  announcesPresence,
   replyFailureKey,
 } from "./present";
 import type { PresenceInput } from "./present";
@@ -225,13 +226,30 @@ describe("presence", () => {
     expect(kind({ inference: inference({ state: "generating" }) })).toBe("writing");
     expect(kind({ inference: inference({ state: "loading" }) })).toBe("loading");
     expect(presence({ ...base, inference: null })).toMatchObject({ kind: "nomodel", tone: "mute" });
-    expect(kind({ inference: inference({ state: "unloaded" }) })).toBe("nomodel");
+    expect(presence({ ...base, inference: inference({ state: "unloaded" }) })).toMatchObject({
+      kind: "unloaded",
+      key: "presenceUnloaded",
+    });
     expect(kind({ inference: inference({ state: "disabled" }) })).toBe("nomodel");
     expect(presence({ ...base, inference: inference({ state: "failed" }) })).toMatchObject({
       kind: "failed",
       tone: "danger",
     });
     expect(presence(base)).toMatchObject({ kind: "ready", tone: "ok" });
+  });
+
+  it("announces work and recovery, and leaves a lost Core and a pause to the bands", () => {
+    expect(announcesPresence("ready", "thinking")).toBe(true);
+    expect(announcesPresence("thinking", "writing")).toBe(true);
+    expect(announcesPresence("writing", "ready")).toBe(true);
+    expect(announcesPresence("loading", "ready")).toBe(true);
+    expect(announcesPresence("ready", "failed")).toBe(true);
+    expect(announcesPresence("paused", "ready")).toBe(true);
+    expect(announcesPresence("connecting", "ready")).toBe(true);
+    expect(announcesPresence("ready", "offline")).toBe(false);
+    expect(announcesPresence("ready", "paused")).toBe(false);
+    expect(announcesPresence("offline", "connecting")).toBe(false);
+    expect(announcesPresence("ready", "ready")).toBe(false);
   });
 
   it("keeps the precedence", () => {

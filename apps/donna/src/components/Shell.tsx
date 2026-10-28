@@ -2,19 +2,33 @@
 // band. All of it reads the store; none of it fetches.
 
 import type { ComponentChildren, JSX } from "preact";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { StringKey } from "../lib/i18n";
 import {
+  type PresenceKind,
+  announcesPresence,
   formatDuration,
   formatNumber,
   formatTps,
   governorMeta,
   holdState,
-  inferenceMeta,
   presence,
 } from "../lib/present";
 import { type Screen, SCREENS, goTo, retryCore, t, useStore } from "../lib/store";
 import { ChatIcon, HomeIcon, LockIcon, ShieldIcon, SystemIcon, WorkIcon } from "./Icons";
 import { Monogram, ToneIcon, useNow } from "./ui";
+
+/** What Donna is doing, from the store. The rail, the ledger and the announcer all read this. */
+function usePresence() {
+  const s = useStore();
+  return presence({
+    core: s.core,
+    health: s.health,
+    inference: s.inference,
+    streaming: s.streaming,
+    sending: s.sending,
+  });
+}
 
 const NAV: Record<Screen, { key: StringKey; icon: () => JSX.Element }> = {
   home: { key: "navHome", icon: HomeIcon },
@@ -30,22 +44,16 @@ export function Rail() {
   const live = s.core === "ok";
   const pending = live ? s.approvals.length : 0;
   const queued = live ? (s.health?.queued_jobs ?? 0) : 0;
-  const here = presence({
-    core: s.core,
-    health: s.health,
-    inference: s.inference,
-    streaming: s.streaming,
-    sending: s.sending,
-  });
+  const here = usePresence();
   const busy = here.kind === "thinking" || here.kind === "writing" || here.kind === "loading";
   return (
     <nav class="rail" aria-label={t("navLabel")}>
-      {/* The title keeps the state readable when a narrow rail hides the words. */}
-      <div class="brand" title={t(here.key)}>
+      <div class="brand">
         <Monogram busy={busy} />
+        {/* Hidden in a narrow rail, where the ledger's first cell says the same. */}
         <div class="word">
           <div class="wordmark">{t("appName")}</div>
-          {/* Not a live region: the band and the chat already announce changes. */}
+          {/* Not a live region: PresenceAnnouncer reads changes out once. */}
           <div class="wordsub presence" data-tone={here.tone}>
             <ToneIcon tone={here.tone} />
             <span>{t(here.key)}</span>
@@ -102,7 +110,7 @@ function Cell({ label, children }: { label: string; children: ComponentChildren 
 /** The ledger line under the sheet: quiet, lowercase, labelled by position. */
 export function StatusStrip() {
   const s = useStore();
-  const model = inferenceMeta(s.inference);
+  const here = usePresence();
   const governor = governorMeta(s.health?.governor);
   const ok = s.core === "ok";
   // Nothing the Core cannot confirm right now is shown as a live value.
@@ -119,10 +127,11 @@ export function StatusStrip() {
       : t("unknownValue");
   return (
     <div class="ledger" role="group" aria-label={t("stripLabel")}>
-      <Cell label={t("stripModel")}>
-        <span class="v" data-tone={ok ? model.tone : "mute"}>
-          <ToneIcon tone={ok ? model.tone : "mute"} />
-          {ok ? t(model.key) : t("unknownValue")}
+      {/* The same words as the rail, so the state reads alike in both places. */}
+      <Cell label={t("appName")}>
+        <span class="v" data-tone={here.tone}>
+          <ToneIcon tone={here.tone} />
+          {t(here.key)}
           {inference && (
             <span class="t3"> · {t("contextTokens", { n: formatNumber(inference.context_size, s.lang) })}</span>
           )}
@@ -148,6 +157,29 @@ export function StatusStrip() {
         <LockIcon />
         <span class="local-text">{t("localOnly")}</span>
       </span>
+    </div>
+  );
+}
+
+/**
+ * Reads a change of Donna's state out once, on every screen. The first state
+ * after start-up is not announced; the bands cover a lost Core and a pause.
+ */
+export function PresenceAnnouncer() {
+  const here = usePresence();
+  const previous = useRef<PresenceKind | null>(null);
+  const [text, setText] = useState("");
+  useEffect(() => {
+    const before = previous.current;
+    if (before === null && here.kind === "connecting") return;
+    previous.current = here.kind;
+    if (before === null || !announcesPresence(before, here.kind)) return;
+    const finished = (before === "thinking" || before === "writing") && here.kind === "ready";
+    setText(finished ? t("doneAnnouncement") : t("presenceAnnouncement", { state: t(here.key) }));
+  }, [here.kind]);
+  return (
+    <div class="sr-only" role="status" aria-live="polite">
+      {text}
     </div>
   );
 }
