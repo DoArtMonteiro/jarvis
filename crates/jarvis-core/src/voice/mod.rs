@@ -382,10 +382,17 @@ impl Voice {
                     Err(VoiceError::Unavailable("the spoken reply took too long".into()))
                 })),
             };
+            // Whatever is still queued must not play on after the reply was
+            // given up on, unless a newer reply already replaced it: a late
+            // Silence would cut that one off.
+            let current = {
+                let inner = voice.inner();
+                inner.speech_generation == generation && inner.speech.is_some()
+            };
             if let Some(Err(error)) = &outcome {
-                // Whatever is still queued must not play on after the reply
-                // was given up on.
                 tracing::warn!(%error, "a spoken reply stopped early");
+            }
+            if current && matches!(outcome, Some(Err(_))) {
                 let _ = helper
                     .request(&CoreToVoice::Silence {}, REPLY_TIMEOUT, |m| {
                         matches!(m, VoiceToCore::Silenced {})
@@ -548,10 +555,21 @@ impl Voice {
             Ok(helper) => Arc::new(helper),
             Err(error) => return Err(self.fail(&error.to_string())),
         };
-        {
+        let game = {
             let mut inner = self.inner();
             inner.helper_pid = Some(helper.pid());
             inner.starting = Some(Arc::clone(&helper));
+            inner.game
+        };
+        // A game that started while the helper was being spawned found no
+        // starting helper to stop: stop it here instead.
+        if game {
+            helper.stop();
+            let mut inner = self.inner();
+            inner.starting = None;
+            inner.helper_pid = None;
+            inner.state = VoiceState::PausedForGame;
+            return Err(VoiceError::Paused);
         }
         // The governor stops a starting helper directly, without this lock.
         let ready = helper.wait_ready(config.load_timeout).await;

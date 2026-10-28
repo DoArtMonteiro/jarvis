@@ -74,11 +74,12 @@ impl Voice {
     /// A Core whose fake helper plays `scenario`. With `corrupt`, the
     /// Whisper folder's pin does not match its files.
     fn start(scenario: &str, corrupt: bool) -> Self {
-        Self::start_with(scenario, corrupt, true)
+        Self::start_with(scenario, corrupt, true, None)
     }
 
     /// Without `portuguese`, the configuration has no European Portuguese voice.
-    fn start_with(scenario: &str, corrupt: bool, portuguese: bool) -> Self {
+    /// With `game`, the governor watches for a process of that name.
+    fn start_with(scenario: &str, corrupt: bool, portuguese: bool, game: Option<&str>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let gguf = dir.path().join("model.gguf");
         std::fs::write(&gguf, b"not a model").unwrap();
@@ -169,6 +170,17 @@ sha256 = {sofia_pin:?}
         if !portuguese {
             let at = text.find("[voice.sofia]").unwrap();
             text.truncate(at);
+        }
+        if let Some(game) = game {
+            text.push_str(&format!(
+                "
+[governor]
+enabled = true
+processes = [{game:?}]
+poll_ms = 250
+resume_delay_ms = 0
+"
+            ));
         }
         let config = dir.path().join("jarvis.toml");
         std::fs::write(&config, text).unwrap();
@@ -417,7 +429,7 @@ fn a_model_that_does_not_match_its_pin_is_never_loaded() {
 
 #[test]
 fn without_a_portuguese_voice_portuguese_replies_are_shown_not_spoken() {
-    let voice = Voice::start_with("pt", false, false);
+    let voice = Voice::start_with("pt", false, false, None);
     let turn = voice.talk("auto");
     assert_eq!(turn["heard"], "pt_pt", "{turn}");
     let delta = voice.reply(turn["turn"]["turn_id"].as_str().unwrap());
@@ -429,4 +441,41 @@ fn without_a_portuguese_voice_portuguese_replies_are_shown_not_spoken() {
         "nothing was said: {view}"
     );
     assert!(view["last_error"].is_null(), "{view}");
+}
+
+#[test]
+fn a_game_stops_the_helper_and_voice_returns_after_it() {
+    // A copy of the fake helper, renamed, plays the game: it waits on its
+    // standard input until it is killed.
+    let name = format!("voicegame{}", std::env::consts::EXE_SUFFIX);
+    let voice = Voice::start_with("en", false, true, Some(&name));
+    assert_eq!(
+        voice.call(json!({"type": "voice_listen"}))["state"],
+        "listening"
+    );
+    voice.call(json!({"type": "voice_stop"}));
+
+    let game_exe = voice.dir.path().join(&name);
+    std::fs::copy(example("fake_voice_helper"), &game_exe).unwrap();
+    let mut game = Command::new(&game_exe)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let paused = voice.settle("ready");
+    assert_eq!(paused["state"], "paused_for_game", "{paused}");
+    let refused = voice.call(json!({"type": "voice_listen"}));
+    assert_eq!(refused["code"], "unavailable", "{refused}");
+
+    game.kill().unwrap();
+    game.wait().unwrap();
+    let after = voice.settle("paused_for_game");
+    assert_eq!(
+        after["state"], "off",
+        "the helper starts again on the next press: {after}"
+    );
+    assert_eq!(
+        voice.call(json!({"type": "voice_listen"}))["state"],
+        "listening"
+    );
 }

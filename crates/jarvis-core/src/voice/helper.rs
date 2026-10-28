@@ -183,7 +183,13 @@ impl Helper {
         match tokio::time::timeout(Duration::from_secs(5), write).await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(error)) => Err(HelperError::Gone(error.to_string())),
-            Err(_) => Err(HelperError::Timeout),
+            Err(_) => {
+                // The frame may be half written: the next one would run into
+                // it, so this helper can no longer be talked to.
+                drop(writer);
+                self.stop();
+                Err(HelperError::Timeout)
+            }
         }
     }
 

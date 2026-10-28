@@ -72,7 +72,11 @@ impl Client {
             RpcRequest::GetJob { wait_ms, .. }
             | RpcRequest::ListApprovals { wait_ms }
             | RpcRequest::ChatPoll { wait_ms, .. } => Duration::from_millis(u64::from(*wait_ms)),
-            RpcRequest::VoiceListen {} | RpcRequest::VoiceSubmit { .. } => VOICE_WAIT,
+            // Stop and mute wait for an operation in progress to finish.
+            RpcRequest::VoiceListen {}
+            | RpcRequest::VoiceSubmit { .. }
+            | RpcRequest::VoiceStop {}
+            | RpcRequest::VoiceSetMuted { .. } => VOICE_WAIT,
             _ => Duration::ZERO,
         };
         let exchange = async {
