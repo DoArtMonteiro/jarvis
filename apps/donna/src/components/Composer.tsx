@@ -46,7 +46,7 @@ export function Composer({ id, value, onChange, onSend, label, placeholder, hint
     if (!sent) onChange(text);
   };
 
-  // Beside the field in Chat; on the hint line on Home.
+  // Inside the card: beside the field in Chat, on the bottom row on Home.
   const action =
     variant === "chat" && streaming ? (
       <button type="button" class="btn btn-stop" onClick={() => void stopGenerating()}>
@@ -61,10 +61,25 @@ export function Composer({ id, value, onChange, onSend, label, placeholder, hint
       </button>
     );
 
+  const foot = (
+    <div class="cfoot">
+      {reason ? (
+        <p class="reason" id={reasonId} data-tone={block === "blockOffline" ? "danger" : "warn"}>
+          <ToneIcon tone={block === "blockOffline" ? "danger" : "warn"} />
+          <span>{t(reason)}</span>
+        </p>
+      ) : (
+        <p class="hint">{hint}</p>
+      )}
+      {variant === "home" && action}
+    </div>
+  );
+
   return (
     <form
       class="composer"
       data-variant={variant}
+      data-blocked={block !== null}
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
@@ -75,6 +90,7 @@ export function Composer({ id, value, onChange, onSend, label, placeholder, hint
           {title}
         </label>
       )}
+      {/* One card holds the field and its actions; focus shows on the card. */}
       <div class="cfield">
         <textarea
           id={id}
@@ -82,7 +98,7 @@ export function Composer({ id, value, onChange, onSend, label, placeholder, hint
           rows={variant === "home" ? 3 : 1}
           maxLength={6000}
           value={value}
-          placeholder={placeholder}
+          placeholder={block ? "" : placeholder}
           aria-label={title ? undefined : label}
           aria-describedby={reason ? reasonId : undefined}
           disabled={block !== null}
@@ -95,18 +111,9 @@ export function Composer({ id, value, onChange, onSend, label, placeholder, hint
           }}
         />
         {variant === "chat" && action}
+        {variant === "home" && foot}
       </div>
-      <div class="cfoot">
-        {reason ? (
-          <p class="reason" id={reasonId} data-tone={block === "blockOffline" ? "danger" : "warn"}>
-            <ToneIcon tone={block === "blockOffline" ? "danger" : "warn"} />
-            <span>{t(reason)}</span>
-          </p>
-        ) : (
-          <p class="hint">{hint}</p>
-        )}
-        {variant === "home" && action}
-      </div>
+      {variant === "chat" && foot}
     </form>
   );
 }

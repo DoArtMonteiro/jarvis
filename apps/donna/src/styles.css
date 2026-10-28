@@ -363,8 +363,25 @@ kbd {
     inset 0 0 0 3px var(--paper),
     inset 0 0 0 4px rgba(184, 149, 90, 0.45);
 }
-.monogram[data-busy="true"] {
-  animation: breathe 1.6s ease-in-out infinite;
+.monogram {
+  position: relative;
+}
+/* A brass ring that breathes while Donna works: opacity only, no layout. */
+.monogram::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border: 1px solid var(--brass-lt);
+  border-radius: 4px;
+  opacity: 0;
+  pointer-events: none;
+}
+.monogram[data-busy="true"]::after {
+  opacity: 0.7;
+  animation: ring 2.4s ease-in-out infinite;
+}
+.core-card .monogram::after {
+  display: none;
 }
 .wordmark {
   font: 400 22px/1 var(--serif);
@@ -376,6 +393,29 @@ kbd {
   font-size: 12px;
   letter-spacing: 0.01em;
   color: var(--ivory-3);
+}
+.presence {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.presence svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.presence[data-tone="ok"] svg {
+  color: var(--ok);
+}
+.presence[data-tone="warn"] svg {
+  color: var(--warn);
+}
+.presence[data-tone="danger"] svg {
+  color: var(--danger);
+}
+.presence[data-tone="pending"] svg {
+  color: var(--pending);
 }
 .nav {
   display: grid;
@@ -990,6 +1030,10 @@ main {
   background: transparent;
   border-color: var(--line-2);
   color: var(--ink-3);
+  cursor: not-allowed;
+}
+.composer[data-blocked="true"] .btn.send:disabled {
+  border-style: dashed;
 }
 .btn.danger {
   color: var(--danger);
@@ -1116,18 +1160,48 @@ input[type="search"]::-webkit-search-cancel-button {
   letter-spacing: -0.005em;
   color: var(--ink);
 }
+/* One card holds the field and its actions; focus is shown on the card. */
 .cfield {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 10px;
+  gap: 4px 10px;
   align-items: end;
+  min-width: 0;
+  padding: 6px 8px 6px 4px;
+  background: var(--paper-hi);
+  border: 1px solid var(--field-line);
+  border-radius: 10px;
+  box-shadow:
+    inset 0 1px 2px rgba(35, 29, 22, 0.05),
+    0 1px 2px rgba(35, 29, 22, 0.06);
+  transition:
+    border-color var(--t),
+    box-shadow var(--t);
+}
+/* Only the field's own focus rings the card; a clicked button keeps its own ring. */
+.cfield:has(textarea:focus-visible) {
+  border-color: var(--brass-ink);
+  box-shadow:
+    inset 0 1px 2px rgba(35, 29, 22, 0.05),
+    0 0 0 2px var(--brass-ink);
 }
 .composer textarea {
   display: block;
-  padding: 10px 14px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
   font-size: 15.5px;
   line-height: 1.5;
   resize: none;
+}
+/* The card shows focus, so the field drops its own ring (the buttons keep theirs). */
+.composer textarea:focus,
+.composer textarea:focus-visible {
+  outline: none;
+  border: 0;
+  box-shadow: none;
 }
 .composer[data-variant="home"] .cfield {
   grid-template-columns: minmax(0, 1fr);
@@ -1136,15 +1210,22 @@ input[type="search"]::-webkit-search-cancel-button {
   min-height: 96px;
 }
 .composer[data-variant="chat"] textarea {
-  min-height: 44px;
+  min-height: 40px;
   max-height: 220px;
 }
 .composer[data-variant="chat"] .btn {
-  min-height: 44px;
-  padding: 0 20px;
+  min-height: 38px;
+  padding: 0 16px;
+}
+/* Blocked: the card recedes and the reason stays the loudest thing. */
+.composer[data-blocked="true"] .cfield {
+  background: var(--paper-lo);
+  border-style: dashed;
+  border-color: var(--line-2);
+  box-shadow: none;
 }
 .composer textarea:disabled {
-  background: var(--paper-lo);
+  background: transparent;
   color: var(--ink-3);
   cursor: not-allowed;
 }
@@ -1156,12 +1237,19 @@ input[type="search"]::-webkit-search-cancel-button {
   flex-wrap: wrap;
   min-height: 20px;
 }
+.composer[data-variant="home"] .cfoot {
+  padding: 0 0 0 10px;
+}
+.composer[data-variant="chat"] .cfoot {
+  padding: 0 2px;
+}
 .reason {
   display: inline-flex;
   align-items: flex-start;
   gap: 8px;
   font-size: 13.5px;
-  color: var(--ink-2);
+  font-weight: 500;
+  color: var(--ink);
 }
 .reason svg {
   width: 15px;
@@ -1670,22 +1758,20 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 .thinking {
   display: inline-flex;
-  gap: 6px;
+  align-items: center;
+  gap: 12px;
   padding: 8px 0;
+  font: italic 400 15px/1.4 var(--serif);
+  color: var(--ink-2);
 }
-.thinking span {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--brass);
-  opacity: 0.4;
-  animation: dot 1.2s ease-in-out infinite;
-}
-.thinking span:nth-child(2) {
-  animation-delay: 0.15s;
-}
-.thinking span:nth-child(3) {
-  animation-delay: 0.3s;
+/* A brass line with a glint passing along it. */
+.thinking-line {
+  width: 36px;
+  height: 2px;
+  border-radius: 1px;
+  background: linear-gradient(90deg, var(--brass) 0%, var(--brass-lt) 50%, var(--brass) 100%) 0 0 / 200% 100%;
+  opacity: 0.8;
+  animation: shimmer 1.8s ease-in-out infinite;
 }
 .fail {
   display: flex;
@@ -2690,15 +2776,17 @@ input[type="search"]::-webkit-search-cancel-button {
     opacity: 0;
   }
 }
-@keyframes dot {
-  40% {
-    opacity: 1;
-    transform: translateY(-3px);
+@keyframes ring {
+  50% {
+    opacity: 0.2;
   }
 }
-@keyframes breathe {
-  50% {
-    opacity: 0.6;
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
   }
 }
 @keyframes slide {
@@ -2740,8 +2828,13 @@ input[type="search"]::-webkit-search-cancel-button {
   .navb:not([aria-current]):active {
     transform: none;
   }
-  .caret {
+  .caret,
+  .monogram::after,
+  .thinking-line {
     animation: none !important;
+  }
+  .thinking-line {
+    background-position: 0 0;
   }
   .loading-line::after {
     animation: none !important;
@@ -2789,6 +2882,11 @@ input[type="search"]::-webkit-search-cancel-button {
 
 /* Windows high-contrast themes: let the system colours through, keep shapes. */
 @media (forced-colors: active) {
+  /* Shadows are dropped in high contrast: show the composer's focus as an outline. */
+  .cfield:has(textarea:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
   .navb[aria-current="page"],
   .conv[aria-current="true"],
   .aitem[aria-current="true"],

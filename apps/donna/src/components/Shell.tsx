@@ -10,6 +10,7 @@ import {
   governorMeta,
   holdState,
   inferenceMeta,
+  presence,
 } from "../lib/present";
 import { type Screen, SCREENS, goTo, retryCore, t, useStore } from "../lib/store";
 import { ChatIcon, HomeIcon, LockIcon, ShieldIcon, SystemIcon, WorkIcon } from "./Icons";
@@ -29,13 +30,26 @@ export function Rail() {
   const live = s.core === "ok";
   const pending = live ? s.approvals.length : 0;
   const queued = live ? (s.health?.queued_jobs ?? 0) : 0;
+  const here = presence({
+    core: s.core,
+    health: s.health,
+    inference: s.inference,
+    streaming: s.streaming,
+    sending: s.sending,
+  });
+  const busy = here.kind === "thinking" || here.kind === "writing" || here.kind === "loading";
   return (
     <nav class="rail" aria-label={t("navLabel")}>
-      <div class="brand">
-        <Monogram />
+      {/* The title keeps the state readable when a narrow rail hides the words. */}
+      <div class="brand" title={t(here.key)}>
+        <Monogram busy={busy} />
         <div class="word">
           <div class="wordmark">{t("appName")}</div>
-          <div class="wordsub">{t("brandSub")}</div>
+          {/* Not a live region: the band and the chat already announce changes. */}
+          <div class="wordsub presence" data-tone={here.tone}>
+            <ToneIcon tone={here.tone} />
+            <span>{t(here.key)}</span>
+          </div>
         </div>
       </div>
       <ul class="nav">

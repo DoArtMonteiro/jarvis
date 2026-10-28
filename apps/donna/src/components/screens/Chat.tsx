@@ -433,9 +433,8 @@ function StreamingMessage({ text }: { text: string }) {
       <Who role="assistant" at={null} />
       {text === "" ? (
         <div class="thinking" role="img" aria-label={t("streamingLabel")}>
-          <span />
-          <span />
-          <span />
+          <span class="thinking-line" />
+          <span aria-hidden="true">{t("presenceThinking")}</span>
         </div>
       ) : (
         <div class="d">
