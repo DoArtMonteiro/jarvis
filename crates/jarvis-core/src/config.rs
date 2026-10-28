@@ -63,8 +63,9 @@ pub struct VoiceConfig {
     pub stt: SpeechModel,
     /// The English voice.
     pub donna: SpeechModel,
-    /// The European Portuguese voice.
-    pub sofia: SpeechModel,
+    /// The European Portuguese voice. Without one, replies in Portuguese are
+    /// shown and not spoken.
+    pub sofia: Option<SpeechModel>,
 }
 
 /// A speech model directory and the engine that reads it. `sha256` pins the
@@ -382,7 +383,7 @@ struct RawVoice {
     muted: Option<bool>,
     stt: RawSpeechModel,
     donna: RawSpeechModel,
-    sofia: RawSpeechModel,
+    sofia: Option<RawSpeechModel>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -874,7 +875,10 @@ fn voice_config(
         muted: raw.muted.unwrap_or(false),
         stt: speech_model("stt", raw.stt, &[SpeechEngine::Whisper], resolve)?,
         donna: speech_model("donna", raw.donna, &voices, resolve)?,
-        sofia: speech_model("sofia", raw.sofia, &voices, resolve)?,
+        sofia: raw
+            .sofia
+            .map(|sofia| speech_model("sofia", sofia, &voices, resolve))
+            .transpose()?,
     })
 }
 
@@ -1513,7 +1517,14 @@ grant_ttl_ms = 2000
                 "turbo-tokens.txt"
             ]
         );
-        assert_eq!(voice.sofia.files(), ["pt_PT-dii-high.onnx", "tokens.txt"]);
+        assert_eq!(
+            voice.sofia.unwrap().files(),
+            ["pt_PT-dii-high.onnx", "tokens.txt"]
+        );
+        // Sofia is optional: without her, Portuguese replies are not spoken.
+        let start = VOICE.find("[voice.sofia]").unwrap();
+        let english_only = with_voice(&VOICE[..start]).unwrap().voice.unwrap();
+        assert!(english_only.sofia.is_none());
     }
 
     #[test]

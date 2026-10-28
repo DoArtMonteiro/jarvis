@@ -437,6 +437,11 @@ impl Voice {
                 };
                 let chosen =
                     *profile.get_or_insert_with(|| speech::profile_for(language, &sentence));
+                // No European Portuguese voice is configured: the reply is
+                // shown, never said in another language's voice.
+                if chosen == VoiceId::Sofia && self.config.sofia.is_none() {
+                    return Ok(());
+                }
                 let seq = {
                     let mut inner = self.inner();
                     inner.seq += 1;
@@ -529,16 +534,16 @@ impl Voice {
             dir: config.stt.dir.to_string_lossy().into_owned(),
             prefix: config.stt.file.clone().unwrap_or_default(),
         };
-        let voices = vec![
-            VoiceProfileSpec {
-                profile: VoiceId::Donna,
-                model: model_spec(&config.donna),
-            },
-            VoiceProfileSpec {
+        let mut voices = vec![VoiceProfileSpec {
+            profile: VoiceId::Donna,
+            model: model_spec(&config.donna),
+        }];
+        if let Some(sofia) = &config.sofia {
+            voices.push(VoiceProfileSpec {
                 profile: VoiceId::Sofia,
-                model: model_spec(&config.sofia),
-            },
-        ];
+                model: model_spec(sofia),
+            });
+        }
         let helper = match Helper::spawn(&config.helper, stt, voices, config.threads).await {
             Ok(helper) => Arc::new(helper),
             Err(error) => return Err(self.fail(&error.to_string())),
@@ -631,7 +636,12 @@ impl Voice {
     /// them. A directory already checked is not read again unless one of
     /// its files changed size or modification time.
     async fn verify_models(&self) -> Result<(), String> {
-        for model in [&self.config.stt, &self.config.donna, &self.config.sofia] {
+        let models = [
+            Some(&self.config.stt),
+            Some(&self.config.donna),
+            self.config.sofia.as_ref(),
+        ];
+        for model in models.into_iter().flatten() {
             let stamp = stamps(model);
             if self
                 .verified

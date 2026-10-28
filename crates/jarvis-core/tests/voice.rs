@@ -74,6 +74,11 @@ impl Voice {
     /// A Core whose fake helper plays `scenario`. With `corrupt`, the
     /// Whisper folder's pin does not match its files.
     fn start(scenario: &str, corrupt: bool) -> Self {
+        Self::start_with(scenario, corrupt, true)
+    }
+
+    /// Without `portuguese`, the configuration has no European Portuguese voice.
+    fn start_with(scenario: &str, corrupt: bool, portuguese: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let gguf = dir.path().join("model.gguf");
         std::fs::write(&gguf, b"not a model").unwrap();
@@ -86,7 +91,7 @@ impl Voice {
         let donna_pin = model(&donna, SpeechEngine::Kokoro, None, Some("en-us"));
         let sofia = dir.path().join("sofia");
         let sofia_pin = model(&sofia, SpeechEngine::Kokoro, None, Some("en-us"));
-        let text = format!(
+        let mut text = format!(
             r#"
 database = {database:?}
 
@@ -161,6 +166,10 @@ sha256 = {sofia_pin:?}
             gguf_sha = text_sha256("not a model").as_str(),
             helper = example("fake_voice_helper"),
         );
+        if !portuguese {
+            let at = text.find("[voice.sofia]").unwrap();
+            text.truncate(at);
+        }
         let config = dir.path().join("jarvis.toml");
         std::fs::write(&config, text).unwrap();
         let endpoint = Endpoint::from_config(&Config::load(&config).unwrap().rpc);
@@ -404,4 +413,20 @@ fn a_model_that_does_not_match_its_pin_is_never_loaded() {
         "{refused}"
     );
     assert_eq!(voice.status()["state"], "failed");
+}
+
+#[test]
+fn without_a_portuguese_voice_portuguese_replies_are_shown_not_spoken() {
+    let voice = Voice::start_with("pt", false, false);
+    let turn = voice.talk("auto");
+    assert_eq!(turn["heard"], "pt_pt", "{turn}");
+    let delta = voice.reply(turn["turn"]["turn_id"].as_str().unwrap());
+    assert_eq!(delta["status"], "complete", "{delta}");
+    let view = voice.settle("speaking");
+    assert_eq!(view["state"], "ready", "{view}");
+    assert!(
+        view["last_turn"]["profile"].is_null(),
+        "nothing was said: {view}"
+    );
+    assert!(view["last_error"].is_null(), "{view}");
 }

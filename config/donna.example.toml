@@ -96,16 +96,17 @@ lang = "en-us"
 speaker = 3
 sha256 = "9f5a9cf7313a92aacf9836d705a37e88d801c2b534a87ec16026880174aebb73"
 
-# European Portuguese: Supertonic 3, style F1 (speaker 0). Its Portuguese is
-# a generic "pt"; the native European Portuguese Piper voices (for example
-# pt_PT-dii-high, engine = "piper", file = "pt_PT-dii-high.onnx") are the
-# alternative, licensed for non-commercial use only.
+# European Portuguese: the native PT-PT female Piper voice "dii" (high),
+# from OpenVoiceOS, CC BY-NC-SA 4.0 (non-commercial use only). Sofia must
+# sound like Portugal: voices whose Portuguese is a generic or Brazilian
+# "pt" (Supertonic, Kokoro) were rejected in listening tests. Remove this
+# section to keep Portuguese replies on screen only: Donna then speaks only
+# English, never Portuguese in an English voice.
 [voice.sofia]
-engine = "supertonic"
-dir = "CHANGE ME: <models>/sherpa-onnx-supertonic-3-tts-int8-2026-05-11"
-lang = "pt"
-speaker = 0
-sha256 = "bd2fb47be6ef4ded017ba2a552660b2fc60a569d8edaddc7b239994609a38b79"
+engine = "piper"
+dir = "CHANGE ME: <models>/vits-piper-pt_PT-dii-high"
+file = "pt_PT-dii-high.onnx"
+sha256 = "e3f14bff5dc10f5e9af8f9134def08e5af79d153f4a4ac9ff01f89da34c75a80"
 
 [policy]
 "system.info" = "allow"
