@@ -157,7 +157,8 @@ pub enum RpcRequest {
     /// Push-to-talk released: close the microphone, transcribe what was
     /// said and send it as a message, like `chat_send`. The reply is spoken
     /// as it is written unless voice is muted. `language` is the person's
-    /// setting; `auto` follows the language that was heard.
+    /// setting, used when what was said is too short or mixed to tell its
+    /// language; an explicit request ("answer in English") wins over both.
     VoiceSubmit {
         #[serde(deserialize_with = "Option::deserialize")]
         conversation_id: Option<ConversationId>,

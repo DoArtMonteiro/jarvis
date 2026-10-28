@@ -12,6 +12,9 @@ use jarvis_protocol::{ChatLanguage, HeardLanguage, VoiceId};
 /// Text shorter than this is held back until more arrives, unless the reply
 /// has ended, so that "Ok." is not synthesised on its own.
 const MIN_SENTENCE_CHARS: usize = 24;
+/// Until the first piece is out, a clause this long is spoken on its own
+/// rather than waiting for the end of its sentence.
+const FIRST_CLAUSE_CHARS: usize = 40;
 /// A sentence without punctuation is cut at a space once it is this long.
 const MAX_SENTENCE_CHARS: usize = 280;
 
@@ -23,6 +26,9 @@ pub struct SentenceSplitter {
     /// Inside a fenced code block, which is not spoken.
     in_code: bool,
     carry: String,
+    /// Something has been handed out already. Until then the first piece
+    /// may end at a clause, so the voice starts sooner.
+    started: bool,
 }
 
 impl SentenceSplitter {
@@ -73,7 +79,11 @@ impl SentenceSplitter {
             self.pending.clear();
         } else if !self.in_code
             && !fence
-            && let Some(cut) = last_boundary(&self.pending)
+            && let Some(cut) = last_boundary(&self.pending).or_else(|| {
+                (!self.started && spoken.is_empty() && self.carry_is_empty())
+                    .then(|| first_clause(&self.pending))
+                    .flatten()
+            })
         {
             let done: String = self.pending.drain(..cut).collect();
             add(&mut spoken, &done, false);
@@ -97,8 +107,34 @@ impl SentenceSplitter {
         } else {
             self.carry = merged;
         }
+        if !out.is_empty() {
+            self.started = true;
+        }
         out.into_iter().flat_map(|s| bound(&s)).collect()
     }
+
+    fn carry_is_empty(&self) -> bool {
+        self.carry.is_empty()
+    }
+}
+
+/// The byte offset just past the last clause end (a comma, semicolon or
+/// colon followed by a space) once the text is long enough to say alone.
+fn first_clause(text: &str) -> Option<usize> {
+    if text.chars().count() < FIRST_CLAUSE_CHARS {
+        return None;
+    }
+    let mut last = None;
+    let mut chars = text.char_indices().peekable();
+    while let Some((index, c)) = chars.next() {
+        if matches!(c, ',' | ';' | ':')
+            && index >= MIN_SENTENCE_CHARS
+            && chars.peek().is_some_and(|(_, next)| next.is_whitespace())
+        {
+            last = Some(index + c.len_utf8());
+        }
+    }
+    last
 }
 
 /// The byte offset just past the last sentence end (punctuation followed by
@@ -357,7 +393,8 @@ pub fn requested_language(text: &str) -> Option<ChatLanguage> {
 }
 
 /// The language the reply is asked for: an explicit request in what was
-/// said, then the person's setting, then the language that was heard.
+/// said, then the language that was heard, then the person's setting (for an
+/// utterance too short or mixed to tell).
 pub fn reply_language(
     setting: ChatLanguage,
     transcript: &str,
@@ -366,10 +403,10 @@ pub fn reply_language(
     if let Some(requested) = requested_language(transcript) {
         return requested;
     }
-    match (setting, heard) {
-        (ChatLanguage::Auto, HeardLanguage::En) => ChatLanguage::En,
-        (ChatLanguage::Auto, HeardLanguage::PtPt) => ChatLanguage::PtPt,
-        (setting, _) => setting,
+    match heard {
+        HeardLanguage::En => ChatLanguage::En,
+        HeardLanguage::PtPt => ChatLanguage::PtPt,
+        HeardLanguage::Other | HeardLanguage::Unknown => setting,
     }
 }
 
@@ -410,6 +447,19 @@ mod tests {
             ["You have three meetings tomorrow, the first at nine thirty."]
         );
         assert_eq!(splitter.finish(), ["Then lunch"]);
+    }
+
+    #[test]
+    fn the_first_piece_may_end_at_a_clause() {
+        let mut splitter = SentenceSplitter::default();
+        let first = splitter.push("Esquece o resto e foca-te no essencial, deita-te cedo e");
+        assert_eq!(first, ["Esquece o resto e foca-te no essencial,"]);
+        // Later pieces wait for the end of their sentence.
+        assert!(splitter.push(" desliga o telemóvel, que ajuda").is_empty());
+        assert_eq!(
+            splitter.finish(),
+            ["deita-te cedo e desliga o telemóvel, que ajuda"]
+        );
     }
 
     #[test]
@@ -484,9 +534,14 @@ mod tests {
             reply_language(ChatLanguage::Auto, "What time is it?", HeardLanguage::En),
             ChatLanguage::En
         );
-        // A fixed setting is kept when nothing is asked explicitly.
+        // What was said wins over the setting; the setting decides when the
+        // language cannot be told.
         assert_eq!(
             reply_language(ChatLanguage::PtPt, "What time is it?", HeardLanguage::En),
+            ChatLanguage::En
+        );
+        assert_eq!(
+            reply_language(ChatLanguage::PtPt, "Spotify", HeardLanguage::Unknown),
             ChatLanguage::PtPt
         );
     }
