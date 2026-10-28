@@ -40,6 +40,9 @@ pub struct Progress {
     pub spoken: u32,
     /// The helper has exited or broke the protocol.
     pub gone: bool,
+    /// Non-fatal failures the helper reported, such as a voice that could
+    /// not be synthesised or a device that would not open.
+    pub failures: u32,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -315,6 +318,17 @@ async fn read_frames(
                     fatal: true,
                 });
                 break;
+            }
+            VoiceToCore::Failed {
+                message,
+                fatal: false,
+            } => {
+                push_log(&log, crate::inference::one_line(&message, 300));
+                progress.send_modify(|p| p.failures = p.failures.wrapping_add(1));
+                let _ = replies.try_send(VoiceToCore::Failed {
+                    message,
+                    fatal: false,
+                });
             }
             other => {
                 // A full queue means nobody is waiting; the reply is stale.

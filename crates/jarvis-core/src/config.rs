@@ -869,7 +869,7 @@ fn voice_config(
             raw.load_timeout_ms,
             Duration::from_secs(60),
             1_000,
-            600_000,
+            240_000,
         )?,
         muted: raw.muted.unwrap_or(false),
         stt: speech_model("stt", raw.stt, &[SpeechEngine::Whisper], resolve)?,

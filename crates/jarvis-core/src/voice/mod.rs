@@ -36,12 +36,16 @@ use crate::inference::{Inference, InferenceError};
 use helper::{Helper, HelperError};
 use speech::SentenceSplitter;
 
-/// How long the helper has for an operation other than loading.
-const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long the helper has for an operation other than loading. Above the
+/// helper's own waits (silencing a synthesis, opening a device: 10 s each).
+const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 /// Transcribing 30 s of speech on the CPU takes a few seconds.
 const TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(60);
 /// A spoken reply is given up on after this long.
 const SPEAK_LIMIT: Duration = Duration::from_secs(600);
+/// Playback that makes no progress for this long has stopped (a device that
+/// went away, a helper that hangs).
+const PLAYBACK_STALL: Duration = Duration::from_secs(45);
 
 #[derive(Debug, thiserror::Error)]
 pub enum VoiceError {
@@ -72,6 +76,11 @@ struct Inner {
     speech_generation: u64,
     seq: u32,
     helper_pid: Option<u32>,
+    /// A helper still loading its models, so the governor can stop it
+    /// without waiting for the start to finish.
+    starting: Option<Arc<Helper>>,
+    /// Counts microphone openings, so a late close does not end a newer one.
+    listen_epoch: u64,
 }
 
 /// A file's size and modification time, to notice a change after its pin
@@ -83,6 +92,10 @@ pub struct Voice {
     config: VoiceConfig,
     inference: Option<Arc<Inference>>,
     inner: Mutex<Inner>,
+    /// Serialises the push-to-talk operations (listen, submit, stop, mute)
+    /// and the idle unload, so none of them acts on a state another changed
+    /// while it waited for the helper.
+    talk: tokio::sync::Mutex<()>,
     /// The running helper; the async lock serialises starting and stopping.
     helper: tokio::sync::Mutex<Option<Arc<Helper>>>,
     /// Model pins already checked, keyed by directory, with the files'
@@ -116,7 +129,10 @@ impl Voice {
                 speech_generation: 0,
                 seq: 0,
                 helper_pid: None,
+                starting: None,
+                listen_epoch: 0,
             }),
+            talk: tokio::sync::Mutex::new(()),
             helper: tokio::sync::Mutex::new(None),
             verified: Mutex::new(HashMap::new()),
         })
@@ -151,34 +167,75 @@ impl Voice {
 
     fn fail(&self, error: &str) -> VoiceError {
         let mut inner = self.inner();
-        inner.state = VoiceState::Failed;
+        // A game's pause is not a failure, whatever the helper did meanwhile.
+        inner.state = if inner.game {
+            VoiceState::PausedForGame
+        } else {
+            VoiceState::Failed
+        };
         inner.last_error = Some(error.to_owned());
         VoiceError::Unavailable(error.to_owned())
     }
 
     /// Push-to-talk pressed.
     pub async fn listen(self: &Arc<Self>) -> Result<VoiceView, VoiceError> {
+        let _talk = self.talk.lock().await;
         if self.inner().game {
             return Err(VoiceError::Paused);
         }
         self.silence().await;
         let helper = self.ensure_helper().await?;
         let max_ms = u32::try_from(self.config.max_listen.as_millis()).unwrap_or(u32::MAX);
-        match helper
+        if let Err(error) = helper
             .request(&CoreToVoice::Listen { max_ms }, REPLY_TIMEOUT, |m| {
                 matches!(m, VoiceToCore::Listening {})
             })
             .await
         {
-            Ok(_) => {
-                let mut inner = self.inner();
-                inner.state = VoiceState::Listening;
-                inner.last_error = None;
-                inner.last_used = Instant::now();
-            }
-            Err(error) => return Err(self.helper_failed(&helper, error).await),
+            return Err(self.helper_failed(&helper, error).await);
         }
+        let epoch = {
+            let mut inner = self.inner();
+            inner.state = VoiceState::Listening;
+            inner.last_error = None;
+            inner.last_used = Instant::now();
+            inner.listen_epoch += 1;
+            inner.listen_epoch
+        };
+        self.close_after_limit(epoch);
         Ok(self.status())
+    }
+
+    /// Nothing else closes a microphone whose client went away while it was
+    /// held: close it once the longest capture has passed.
+    fn close_after_limit(self: &Arc<Self>, epoch: u64) {
+        let voice = Arc::clone(self);
+        let limit = self.config.max_listen + Duration::from_secs(2);
+        tokio::spawn(async move {
+            tokio::time::sleep(limit).await;
+            let _talk = voice.talk.lock().await;
+            let open = {
+                let inner = voice.inner();
+                inner.state == VoiceState::Listening && inner.listen_epoch == epoch
+            };
+            if !open {
+                return;
+            }
+            if let Some(helper) = voice.current_helper().await {
+                let _ = helper
+                    .request(&CoreToVoice::Discard {}, REPLY_TIMEOUT, |m| {
+                        matches!(m, VoiceToCore::Discarded {})
+                    })
+                    .await;
+            }
+            let mut inner = voice.inner();
+            inner.state = VoiceState::Ready;
+            inner.last_error = Some(format!(
+                "push-to-talk was held for more than {} s; nothing was sent",
+                voice.config.max_listen.as_secs()
+            ));
+            tracing::info!("microphone closed at the capture limit");
+        });
     }
 
     /// Push-to-talk released: transcribe and send.
@@ -187,14 +244,17 @@ impl Voice {
         conversation: Option<ConversationId>,
         setting: ChatLanguage,
     ) -> Result<VoiceTurn, VoiceError> {
+        let _talk = self.talk.lock().await;
         if self.inner().state != VoiceState::Listening {
             return Err(VoiceError::NotListening);
         }
         let released = Instant::now();
-        let helper = self
-            .current_helper()
-            .await
-            .ok_or(VoiceError::NotListening)?;
+        let Some(helper) = self.current_helper().await else {
+            let mut inner = self.inner();
+            inner.state = VoiceState::Off;
+            inner.last_error = Some("the voice helper stopped while listening".into());
+            return Err(VoiceError::NotListening);
+        };
         self.set_state(VoiceState::Transcribing);
         let reply = helper
             .request(&CoreToVoice::Transcribe {}, TRANSCRIBE_TIMEOUT, |m| {
@@ -250,6 +310,7 @@ impl Voice {
 
     /// Close the microphone without sending, and stop speaking.
     pub async fn stop(&self) -> VoiceView {
+        let _talk = self.talk.lock().await;
         self.silence().await;
         if let Some(helper) = self.current_helper().await
             && self.inner().state == VoiceState::Listening
@@ -265,6 +326,7 @@ impl Voice {
     }
 
     pub async fn set_muted(&self, muted: bool) -> VoiceView {
+        let _talk = self.talk.lock().await;
         self.inner().muted = muted;
         if muted {
             self.silence().await;
@@ -312,20 +374,32 @@ impl Voice {
         let voice = Arc::clone(self);
         tokio::spawn(async move {
             let outcome = tokio::select! {
-                () = token.cancelled() => Ok(()),
+                () = token.cancelled() => None,
                 result = tokio::time::timeout(
                     SPEAK_LIMIT,
                     voice.follow_and_speak(&helper, turn, language, released),
-                ) => result.unwrap_or(Ok(())),
+                ) => Some(result.unwrap_or_else(|_| {
+                    Err(VoiceError::Unavailable("the spoken reply took too long".into()))
+                })),
             };
-            if let Err(error) = outcome {
+            if let Some(Err(error)) = &outcome {
+                // Whatever is still queued must not play on after the reply
+                // was given up on.
                 tracing::warn!(%error, "a spoken reply stopped early");
+                let _ = helper
+                    .request(&CoreToVoice::Silence {}, REPLY_TIMEOUT, |m| {
+                        matches!(m, VoiceToCore::Silenced {})
+                    })
+                    .await;
             }
             let mut inner = voice.inner();
             if inner.speech_generation == generation && inner.speech.is_some() {
                 inner.speech = None;
                 if inner.state == VoiceState::Speaking {
                     inner.state = VoiceState::Ready;
+                }
+                if let Some(Err(error)) = outcome {
+                    inner.last_error = Some(error.to_string());
                 }
                 inner.last_used = Instant::now();
             }
@@ -343,6 +417,7 @@ impl Voice {
             return Ok(());
         };
         let mut progress = helper.progress();
+        let failures_before = progress.borrow_and_update().failures;
         let mut splitter = SentenceSplitter::default();
         let mut profile: Option<VoiceId> = None;
         let mut cursor = 0;
@@ -388,7 +463,8 @@ impl Voice {
         let Some(last) = last_seq else {
             return Ok(());
         };
-        // Wait for playback to finish, noting when it began.
+        // Wait for playback to finish, noting when it began. A failure the
+        // helper reports, or a long silence from it, ends the wait.
         loop {
             let current = *progress.borrow_and_update();
             // The first sample of this reply: its first text, or a later one
@@ -405,11 +481,25 @@ impl Voice {
                     stats.first_audio_ms = Some(ms);
                 }
             }
-            if current.spoken >= last || current.gone {
+            if current.spoken >= last {
                 return Ok(());
             }
-            if progress.changed().await.is_err() {
-                return Ok(());
+            if current.gone {
+                return Err(VoiceError::Unavailable("the voice helper stopped".into()));
+            }
+            if current.failures != failures_before {
+                return Err(VoiceError::Unavailable(
+                    "the reply could not be spoken (see the Core's log)".into(),
+                ));
+            }
+            match tokio::time::timeout(PLAYBACK_STALL, progress.changed()).await {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) => return Ok(()),
+                Err(_) => {
+                    return Err(VoiceError::Unavailable(
+                        "the speakers stopped playing the reply".into(),
+                    ));
+                }
             }
         }
     }
@@ -430,6 +520,10 @@ impl Voice {
         if let Err(error) = self.verify_models().await {
             return Err(self.fail(&error));
         }
+        if self.inner().game {
+            self.set_state(VoiceState::PausedForGame);
+            return Err(VoiceError::Paused);
+        }
         let config = &self.config;
         let stt = SttSpec {
             dir: config.stt.dir.to_string_lossy().into_owned(),
@@ -449,8 +543,26 @@ impl Voice {
             Ok(helper) => Arc::new(helper),
             Err(error) => return Err(self.fail(&error.to_string())),
         };
-        self.inner().helper_pid = Some(helper.pid());
-        match helper.wait_ready(config.load_timeout).await {
+        {
+            let mut inner = self.inner();
+            inner.helper_pid = Some(helper.pid());
+            inner.starting = Some(Arc::clone(&helper));
+        }
+        // The governor stops a starting helper directly, without this lock.
+        let ready = helper.wait_ready(config.load_timeout).await;
+        let game = {
+            let mut inner = self.inner();
+            inner.starting = None;
+            inner.game
+        };
+        if game {
+            helper.stop();
+            let mut inner = self.inner();
+            inner.helper_pid = None;
+            inner.state = VoiceState::PausedForGame;
+            return Err(VoiceError::Paused);
+        }
+        match ready {
             Ok(ready) => {
                 let mut inner = self.inner();
                 inner.state = VoiceState::Ready;
@@ -472,7 +584,7 @@ impl Voice {
         Ok(helper)
     }
 
-    async fn helper_failed(&self, helper: &Helper, error: HelperError) -> VoiceError {
+    async fn helper_failed(&self, helper: &Arc<Helper>, error: HelperError) -> VoiceError {
         match error {
             // The helper is fine; the operation is not (no microphone, say).
             HelperError::Failed(message) if helper.is_alive() => {
@@ -483,9 +595,22 @@ impl Voice {
             }
             other => {
                 let message = other.to_string();
-                self.stop_helper(VoiceState::Failed).await;
+                self.stop_helper_if(helper, VoiceState::Failed).await;
                 self.fail(&message)
             }
+        }
+    }
+
+    /// Stop `helper` if it is still the one in use; a newer one is left.
+    async fn stop_helper_if(&self, helper: &Arc<Helper>, state: VoiceState) {
+        let current = {
+            let guard = self.helper.lock().await;
+            guard.as_ref().is_some_and(|h| Arc::ptr_eq(h, helper))
+        };
+        if current {
+            self.stop_helper(state).await;
+        } else {
+            helper.stop();
         }
     }
 
@@ -554,6 +679,10 @@ impl Voice {
                 let was = std::mem::replace(&mut self.inner().game, game);
                 if game && !was {
                     tracing::info!("a game is running: voice stopped");
+                    let starting = self.inner().starting.take();
+                    if let Some(helper) = starting {
+                        helper.stop();
+                    }
                     self.stop_helper(VoiceState::PausedForGame).await;
                 } else if !game && was {
                     self.set_state(VoiceState::Off);
@@ -575,6 +704,10 @@ impl Voice {
                 () = stop.cancelled() => return,
                 () = tokio::time::sleep(tick) => {}
             }
+            // A push-to-talk operation in progress is not idle.
+            let Ok(_talk) = self.talk.try_lock() else {
+                continue;
+            };
             let idle = {
                 let inner = self.inner();
                 inner.state == VoiceState::Ready
@@ -584,10 +717,17 @@ impl Voice {
                 tracing::info!("voice idle: helper stopped and its models freed");
                 self.stop_helper(VoiceState::Off).await;
             } else if self.current_helper().await.is_none()
-                && matches!(self.inner().state, VoiceState::Ready | VoiceState::Speaking)
+                && matches!(
+                    self.inner().state,
+                    VoiceState::Ready
+                        | VoiceState::Speaking
+                        | VoiceState::Listening
+                        | VoiceState::Transcribing
+                )
             {
                 // The helper exited on its own.
                 self.stop_helper(VoiceState::Off).await;
+                self.inner().last_error = Some("the voice helper stopped".into());
             }
         }
     }

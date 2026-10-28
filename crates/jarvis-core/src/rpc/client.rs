@@ -14,6 +14,10 @@ use crate::framing::{Frame, FrameReader};
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 /// Time allowed on top of any long-poll wait.
 const SLACK: Duration = Duration::from_secs(15);
+/// The longest a push-to-talk request may take: checking the voice models'
+/// pins and loading them (at most `voice.load_timeout_ms`, 240 s) on the
+/// first press, or transcribing on release. The Core bounds both itself.
+const VOICE_WAIT: Duration = Duration::from_secs(300);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
@@ -68,6 +72,7 @@ impl Client {
             RpcRequest::GetJob { wait_ms, .. }
             | RpcRequest::ListApprovals { wait_ms }
             | RpcRequest::ChatPoll { wait_ms, .. } => Duration::from_millis(u64::from(*wait_ms)),
+            RpcRequest::VoiceListen {} | RpcRequest::VoiceSubmit { .. } => VOICE_WAIT,
             _ => Duration::ZERO,
         };
         let exchange = async {
