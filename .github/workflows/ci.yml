@@ -139,10 +139,14 @@ jobs:
       - name: sherpa-onnx libraries
         run: |
           name="sherpa-onnx-v${SHERPA_ONNX_VERSION}-win-x64-shared-MT-Release"
-          curl -sSfL -o "$RUNNER_TEMP/sherpa.tar.bz2" \
+          # GNU tar in Git Bash cannot use the Windows form of RUNNER_TEMP
+          # (D:\a\_temp) for -C, so work with the POSIX form of the path.
+          tmp="$(cygpath -u "$RUNNER_TEMP")"
+          curl -sSfL -o "$tmp/sherpa.tar.bz2" \
             "https://github.com/k2-fsa/sherpa-onnx/releases/download/v${SHERPA_ONNX_VERSION}/${name}.tar.bz2"
-          echo "${SHERPA_ONNX_SHA256}  $RUNNER_TEMP/sherpa.tar.bz2" | sha256sum -c -
-          tar --force-local -xjf "$RUNNER_TEMP/sherpa.tar.bz2" -C "$RUNNER_TEMP"
+          echo "${SHERPA_ONNX_SHA256}  $tmp/sherpa.tar.bz2" | sha256sum -c -
+          tar -xjf "$tmp/sherpa.tar.bz2" -C "$tmp"
+          test -d "$tmp/$name/lib"
           echo "SHERPA_ONNX_LIB_DIR=$RUNNER_TEMP/$name/lib" >> "$GITHUB_ENV"
       - name: Format
         run: cargo fmt --check
