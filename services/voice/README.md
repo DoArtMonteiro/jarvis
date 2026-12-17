@@ -1,6 +1,6 @@
 # jarvis-voice
 
-Donna's voice helper (ADR 0025): push-to-talk capture, speech recognition and speech synthesis in one process that the Core starts, stops and supervises. It reads the voice helper protocol on standard input and answers on standard output (`docs/protocol.md`); audio stays in its memory. It is Windows-first: CI does not build it.
+Donna's voice helper (ADR 0025): push-to-talk capture, speech recognition and speech synthesis in one process that the Core starts, stops and supervises. It reads the voice helper protocol on standard input and answers on standard output (`docs/protocol.md`); audio stays in its memory. It is Windows-first: CI builds and tests it on Windows only.
 
 ## Build
 

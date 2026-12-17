@@ -2,7 +2,7 @@
 
 A local assistant runtime with a Rust policy core, typed tools, human approval for scoped writes and an OS-isolated worker. A separate Windows Session Agent handles approved clipboard writes. Donna is its desktop client.
 
-**Status:** M7 reliability and privacy work and Donna Experience V1 are merged into `main` ([PR #10](https://github.com/DoArtMonteiro/jarvis/pull/10), [PR #11](https://github.com/DoArtMonteiro/jarvis/pull/11)). This is a local prototype with a small tool set, not a general autonomous assistant.
+**Status:** M7 reliability and privacy work and Donna Experience V1 are merged into `main` ([PR #10](https://github.com/DoArtMonteiro/jarvis/pull/10), [PR #11](https://github.com/DoArtMonteiro/jarvis/pull/11)). This is a local prototype with a small tool set, not a general autonomous assistant. This branch adds a push-to-talk voice slice (local speech recognition and synthesis in a Core-supervised helper, English and European Portuguese), proposed in [ADR 0025](docs/decisions/0025-push-to-talk-voice.md) and awaiting review.
 
 [Architecture](docs/architecture.md) · [Threat model](docs/threat-model.md) · [Windows validation](docs/windows-validation.md) · [Decisions](docs/decisions/README.md)
 
@@ -101,4 +101,4 @@ These are integration milestones. They do not imply general autonomy or acceptan
 
 ## Planned
 
-Model-backed planning, speech, retrieval and additional tools remain future work. Each new tool needs a threat-model entry and an explicit capability policy before implementation.
+Model-backed planning, a wake word, retrieval and additional tools remain future work. Each new tool needs a threat-model entry and an explicit capability policy before implementation.
