@@ -42,7 +42,91 @@ pub struct Config {
     pub session_agent: SessionAgentConfig,
     /// The local model (ADR 0021). `None` when the section is absent.
     pub inference: Option<InferenceConfig>,
+    /// Push-to-talk voice (ADR 0025). `None` when the section is absent.
+    pub voice: Option<VoiceConfig>,
     pub policy: Policy,
+}
+
+/// The voice helper the Core starts on first use (ADR 0025).
+#[derive(Debug, Clone)]
+pub struct VoiceConfig {
+    /// The `jarvis-voice` executable.
+    pub helper: PathBuf,
+    pub threads: u32,
+    /// The helper is stopped, and its models freed, after this long unused.
+    pub idle_unload: Duration,
+    pub max_listen: Duration,
+    /// How long the helper has to load its models.
+    pub load_timeout: Duration,
+    /// Replies to spoken messages are shown, not said, until unmuted.
+    pub muted: bool,
+    pub stt: SpeechModel,
+    /// The English voice.
+    pub donna: SpeechModel,
+    /// The European Portuguese voice. Without one, replies in Portuguese are
+    /// shown and not spoken.
+    pub sofia: Option<SpeechModel>,
+}
+
+/// A speech model directory and the engine that reads it. `sha256` pins the
+/// model's files: it is the SHA-256 of the lines `<sha256>  <name>\n` for
+/// every file the engine loads, in the order of [`SpeechModel::files`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpeechModel {
+    pub engine: SpeechEngine,
+    pub dir: PathBuf,
+    /// Whisper's file prefix (`small`, `turbo`) or a Piper `.onnx` name.
+    pub file: Option<String>,
+    pub lang: Option<String>,
+    pub speaker: u32,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpeechEngine {
+    Whisper,
+    Kokoro,
+    Piper,
+    Supertonic,
+}
+
+impl SpeechModel {
+    /// The files the helper loads for this model, relative to `dir`. Every
+    /// one is covered by `sha256`.
+    pub fn files(&self) -> Vec<String> {
+        let file = self.file.clone().unwrap_or_default();
+        match self.engine {
+            SpeechEngine::Whisper => vec![
+                format!("{file}-encoder.int8.onnx"),
+                format!("{file}-decoder.int8.onnx"),
+                format!("{file}-tokens.txt"),
+            ],
+            SpeechEngine::Kokoro => {
+                let british = self.lang.as_deref().is_some_and(|l| l.starts_with("en-gb"));
+                let lexicon = if british {
+                    "lexicon-gb-en.txt"
+                } else {
+                    "lexicon-us-en.txt"
+                };
+                ["model.onnx", "voices.bin", "tokens.txt", lexicon]
+                    .map(str::to_owned)
+                    .to_vec()
+            }
+            SpeechEngine::Piper => vec![file, "tokens.txt".to_owned()],
+            SpeechEngine::Supertonic => [
+                "duration_predictor.int8.onnx",
+                "text_encoder.int8.onnx",
+                "vector_estimator.int8.onnx",
+                "vocoder.int8.onnx",
+                "tts.json",
+                "unicode_indexer.bin",
+                "voice.bin",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        }
+    }
 }
 
 /// The local model server the Core starts and talks to on loopback
@@ -284,7 +368,33 @@ struct RawConfig {
     #[serde(default)]
     session_agent: RawSessionAgent,
     inference: Option<RawInference>,
+    voice: Option<RawVoice>,
     policy: BTreeMap<Capability, PolicyDecision>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawVoice {
+    helper: PathBuf,
+    threads: Option<u32>,
+    idle_unload_ms: Option<u64>,
+    max_listen_ms: Option<u64>,
+    load_timeout_ms: Option<u64>,
+    muted: Option<bool>,
+    stt: RawSpeechModel,
+    donna: RawSpeechModel,
+    sofia: Option<RawSpeechModel>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSpeechModel {
+    engine: SpeechEngine,
+    dir: PathBuf,
+    file: Option<String>,
+    lang: Option<String>,
+    speaker: Option<u32>,
+    sha256: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -678,6 +788,11 @@ impl Config {
             Some(raw_inference) => Some(inference_config(raw_inference, &database, &resolve)?),
         };
 
+        let voice = match raw.voice {
+            None => None,
+            Some(raw_voice) => Some(voice_config(raw_voice, &resolve)?),
+        };
+
         for (&capability, &decision) in &raw.policy {
             // Writing the clipboard is the one desktop operation (ADR 0020).
             // The owner opts in here; each write still needs an approval.
@@ -712,9 +827,122 @@ impl Config {
             governor,
             session_agent,
             inference,
+            voice,
             policy: Policy::new(raw.policy),
         })
     }
+}
+
+fn voice_config(
+    raw: RawVoice,
+    resolve: &impl Fn(PathBuf) -> PathBuf,
+) -> Result<VoiceConfig, ConfigError> {
+    let helper = resolve(raw.helper);
+    if !helper.is_absolute() {
+        return Err(ConfigError::Invalid(
+            "voice.helper must resolve to an absolute path".into(),
+        ));
+    }
+    let voices = [
+        SpeechEngine::Kokoro,
+        SpeechEngine::Piper,
+        SpeechEngine::Supertonic,
+    ];
+    Ok(VoiceConfig {
+        helper,
+        threads: within("voice.threads", raw.threads.unwrap_or(8), 1, 16)?,
+        idle_unload: ms(
+            "voice.idle_unload_ms",
+            raw.idle_unload_ms,
+            Duration::from_secs(600),
+            10_000,
+            86_400_000,
+        )?,
+        max_listen: ms(
+            "voice.max_listen_ms",
+            raw.max_listen_ms,
+            Duration::from_secs(30),
+            1_000,
+            u64::from(jarvis_protocol::MAX_LISTEN_MS),
+        )?,
+        load_timeout: ms(
+            "voice.load_timeout_ms",
+            raw.load_timeout_ms,
+            Duration::from_secs(60),
+            1_000,
+            240_000,
+        )?,
+        muted: raw.muted.unwrap_or(false),
+        stt: speech_model("stt", raw.stt, &[SpeechEngine::Whisper], resolve)?,
+        donna: speech_model("donna", raw.donna, &voices, resolve)?,
+        sofia: raw
+            .sofia
+            .map(|sofia| speech_model("sofia", sofia, &voices, resolve))
+            .transpose()?,
+    })
+}
+
+fn speech_model(
+    name: &str,
+    raw: RawSpeechModel,
+    allowed: &[SpeechEngine],
+    resolve: &impl Fn(PathBuf) -> PathBuf,
+) -> Result<SpeechModel, ConfigError> {
+    let invalid = |what: &str| ConfigError::Invalid(format!("voice.{name}.{what}"));
+    if !allowed.contains(&raw.engine) {
+        return Err(invalid(&format!("engine must be one of {allowed:?}")));
+    }
+    let hex = raw.sha256.len() == 64
+        && raw
+            .sha256
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if !hex {
+        return Err(invalid(
+            "sha256 must be 64 lowercase hexadecimal characters",
+        ));
+    }
+    // A file name or language code, never a path.
+    let simple = |value: &Option<String>| {
+        value.as_deref().is_none_or(|v| {
+            (1..=64).contains(&v.len())
+                && !v.starts_with('.')
+                && v.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        })
+    };
+    if !simple(&raw.file) || !simple(&raw.lang) {
+        return Err(invalid("file and lang must be short names without a path"));
+    }
+    let needs_file = matches!(raw.engine, SpeechEngine::Whisper | SpeechEngine::Piper);
+    if needs_file != raw.file.is_some() {
+        return Err(invalid(
+            "file is required for whisper and piper, and only for them",
+        ));
+    }
+    let needs_lang = matches!(raw.engine, SpeechEngine::Kokoro | SpeechEngine::Supertonic);
+    if needs_lang != raw.lang.is_some() {
+        return Err(invalid(
+            "lang is required for kokoro and supertonic, and only for them",
+        ));
+    }
+    let dir = resolve(raw.dir);
+    if !dir.is_absolute() {
+        return Err(invalid("dir must resolve to an absolute path"));
+    }
+    Ok(SpeechModel {
+        engine: raw.engine,
+        dir,
+        file: raw.file,
+        lang: raw.lang,
+        speaker: within(
+            &format!("voice.{name}.speaker"),
+            raw.speaker.unwrap_or(0),
+            0,
+            255,
+        )?,
+        sha256: raw.sha256,
+    })
 }
 
 fn inference_config(
@@ -1232,5 +1460,97 @@ grant_ttl_ms = 2000
                 .decision_for(Capability::FilesystemReadFixture),
             PolicyDecision::Deny
         );
+    }
+
+    const VOICE: &str = r#"
+        [voice]
+        helper = "voice/jarvis-voice.exe"
+
+        [voice.stt]
+        engine = "whisper"
+        dir = "models/whisper"
+        file = "turbo"
+        sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+        [voice.donna]
+        engine = "kokoro"
+        dir = "models/kokoro"
+        lang = "en-us"
+        speaker = 3
+        sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+        [voice.sofia]
+        engine = "piper"
+        dir = "models/piper"
+        file = "pt_PT-dii-high.onnx"
+        sha256 = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    "#;
+
+    /// The voice paths must be absolute once resolved, which "/etc" is not
+    /// on Windows.
+    const BASE: &str = if cfg!(windows) {
+        "C:/jarvis"
+    } else {
+        "/etc/jarvis"
+    };
+
+    fn with_voice(voice: &str) -> Result<Config, ConfigError> {
+        // The voice tables go after the policy table of MINIMAL.
+        Config::from_toml(&format!("{MINIMAL}\n{voice}"), Path::new(BASE))
+    }
+
+    #[test]
+    fn voice_is_optional_and_resolved_against_the_config_directory() {
+        let without = Config::from_toml(MINIMAL, Path::new(BASE)).unwrap();
+        assert!(without.voice.is_none());
+        let voice = with_voice(VOICE).unwrap().voice.unwrap();
+        assert_eq!(voice.helper, Path::new(BASE).join("voice/jarvis-voice.exe"));
+        assert_eq!(voice.stt.dir, Path::new(BASE).join("models/whisper"));
+        assert_eq!(voice.donna.speaker, 3);
+        assert_eq!(voice.max_listen, Duration::from_secs(30));
+        assert!(!voice.muted);
+        assert_eq!(
+            voice.stt.files(),
+            [
+                "turbo-encoder.int8.onnx",
+                "turbo-decoder.int8.onnx",
+                "turbo-tokens.txt"
+            ]
+        );
+        assert_eq!(
+            voice.sofia.unwrap().files(),
+            ["pt_PT-dii-high.onnx", "tokens.txt"]
+        );
+        // Sofia is optional: without her, Portuguese replies are not spoken.
+        let start = VOICE.find("[voice.sofia]").unwrap();
+        let english_only = with_voice(&VOICE[..start]).unwrap().voice.unwrap();
+        assert!(english_only.sofia.is_none());
+    }
+
+    #[test]
+    fn voice_models_are_pinned_named_and_of_the_right_kind() {
+        let cases = [
+            // A file name that is a path.
+            VOICE.replace("pt_PT-dii-high.onnx", "../../secret.onnx"),
+            VOICE.replace(r#"file = "turbo""#, r#"file = "C:/models/turbo""#),
+            // Not a pin.
+            VOICE.replace(&"a".repeat(64), "abc"),
+            VOICE.replace(&"b".repeat(64), &"B".repeat(64)),
+            // Whisper cannot speak, and a voice cannot transcribe.
+            VOICE.replace(r#"engine = "kokoro""#, r#"engine = "whisper""#),
+            VOICE.replace(r#"engine = "whisper""#, r#"engine = "piper""#),
+            // Kokoro needs its language; Piper takes no language.
+            VOICE.replace(r#"lang = "en-us""#, ""),
+            VOICE.replace(
+                r#"file = "pt_PT-dii-high.onnx""#,
+                "file = \"x.onnx\"\nlang = \"pt\"",
+            ),
+            // Unknown keys and out-of-range limits.
+            VOICE.replace("[voice.stt]", "record_to = \"audio\"\n[voice.stt]"),
+            VOICE.replace("[voice.stt]", "max_listen_ms = 600000\n[voice.stt]"),
+        ];
+        for case in cases {
+            assert!(with_voice(&case).is_err(), "accepted:\n{case}");
+        }
     }
 }

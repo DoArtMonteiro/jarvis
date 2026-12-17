@@ -1,0 +1,11 @@
+{
+  "rpc": 5,
+  "type": "voice_turn",
+  "transcript": "Que reuniões tenho amanhã?",
+  "heard": "pt_pt",
+  "turn": {
+    "conversation_id": "01928f5e-7c41-7a80-a192-adbecfd0e1f1",
+    "user_message_id": "01928f5e-7c41-7a80-a192-adbecfd0e1f3",
+    "turn_id": "01928f5e-7c41-7a80-a192-adbecfd0e1f2"
+  }
+}

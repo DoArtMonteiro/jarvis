@@ -3,6 +3,7 @@ import { composerBlock } from "../lib/present";
 import { stopGenerating, t, useStore } from "../lib/store";
 import { SendIcon, StopIcon } from "./Icons";
 import { ToneIcon } from "./ui";
+import { VoiceButton, VoiceLine } from "./Voice";
 
 interface ComposerProps {
   id: string;
@@ -28,6 +29,7 @@ export function Composer({ id, value, onChange, onSend, label, placeholder, hint
   // On Home a reply still streaming elsewhere also blocks a new conversation.
   const reason = block ?? (variant === "home" && busy ? "blockBusy" : null);
   const reasonId = `${id}-reason`;
+  const voiceId = `${id}-voice`;
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -46,7 +48,7 @@ export function Composer({ id, value, onChange, onSend, label, placeholder, hint
     if (!sent) onChange(text);
   };
 
-  // Beside the field in Chat; on the hint line on Home.
+  // Inside the card: beside the field in Chat, on the bottom row on Home.
   const action =
     variant === "chat" && streaming ? (
       <button type="button" class="btn btn-stop" onClick={() => void stopGenerating()}>
@@ -61,10 +63,30 @@ export function Composer({ id, value, onChange, onSend, label, placeholder, hint
       </button>
     );
 
+  const foot = (
+    <div class="cfoot">
+      {reason ? (
+        <p class="reason" id={reasonId} data-tone={block === "blockOffline" ? "danger" : "warn"}>
+          <ToneIcon tone={block === "blockOffline" ? "danger" : "warn"} />
+          <span>{t(reason)}</span>
+        </p>
+      ) : (
+        <p class="hint">{hint}</p>
+      )}
+      {variant === "home" && (
+        <span class="cacts">
+          <VoiceButton lineId={voiceId} />
+          {action}
+        </span>
+      )}
+    </div>
+  );
+
   return (
     <form
       class="composer"
       data-variant={variant}
+      data-blocked={block !== null}
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
@@ -75,6 +97,7 @@ export function Composer({ id, value, onChange, onSend, label, placeholder, hint
           {title}
         </label>
       )}
+      {/* One card holds the field and its actions; focus shows on the card. */}
       <div class="cfield">
         <textarea
           id={id}
@@ -82,7 +105,7 @@ export function Composer({ id, value, onChange, onSend, label, placeholder, hint
           rows={variant === "home" ? 3 : 1}
           maxLength={6000}
           value={value}
-          placeholder={placeholder}
+          placeholder={block ? "" : placeholder}
           aria-label={title ? undefined : label}
           aria-describedby={reason ? reasonId : undefined}
           disabled={block !== null}
@@ -94,19 +117,16 @@ export function Composer({ id, value, onChange, onSend, label, placeholder, hint
             }
           }}
         />
-        {variant === "chat" && action}
-      </div>
-      <div class="cfoot">
-        {reason ? (
-          <p class="reason" id={reasonId} data-tone={block === "blockOffline" ? "danger" : "warn"}>
-            <ToneIcon tone={block === "blockOffline" ? "danger" : "warn"} />
-            <span>{t(reason)}</span>
-          </p>
-        ) : (
-          <p class="hint">{hint}</p>
+        {variant === "chat" && (
+          <span class="cacts">
+            <VoiceButton lineId={voiceId} />
+            {action}
+          </span>
         )}
-        {variant === "home" && action}
+        {variant === "home" && foot}
       </div>
+      {variant === "chat" && foot}
+      <VoiceLine id={voiceId} />
     </form>
   );
 }

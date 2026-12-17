@@ -181,7 +181,7 @@ Between the Core and the Session Agent only, over the agent's standard input and
 
 Anything else from the agent, or no answer within the configured time, ends the agent; see ADR 0019 for how each outcome is recorded.
 
-## Local RPC, version 4
+## Local RPC, version 5
 
 ### Transport
 
@@ -194,7 +194,7 @@ Anything else from the agent, or no answer within the configured time, ends the 
 ### Requests
 
 ```json
-{"rpc": 4, "type": "approve", "approval_id": "…", "fingerprint": "3f3f…"}
+{"rpc": 5, "type": "approve", "approval_id": "…", "fingerprint": "3f3f…"}
 ```
 
 | `type` | Fields | Reply |
@@ -239,7 +239,7 @@ Anything else from the agent, or no answer within the configured time, ends the 
 | `held_ms` | While held or releasing: how long the hold has lasted; otherwise `null` |
 | `overdue` | True once a hold has lasted longer than the configured alert time |
 
-Version 2 added `governor`, version 3 the conversation and model operations, and version 4 `submit_clipboard_job`, `set_retention` and the retention and warm-up fields of `inference` (see Compatibility below).
+Version 2 added `governor`, version 3 the conversation and model operations, version 4 `submit_clipboard_job`, `set_retention` and the retention and warm-up fields of `inference`, and version 5 the push-to-talk operations (see Compatibility below).
 
 The governor also writes three audit events, which are not part of either wire protocol: `governor_hold` (`reason`, and `process` when a game caused it), `governor_released` (`held_ms`) and `governor_hold_overdue` (`held_ms`). They carry the configured process name that matched and nothing else about the process list (ADR 0016).
 
@@ -272,13 +272,13 @@ Value types:
 #### Sending a message
 
 ```json
-{"rpc": 4, "type": "chat_send", "conversation_id": null, "text": "Olá Donna,\ntens um minuto?", "language": "pt_pt"}
+{"rpc": 5, "type": "chat_send", "conversation_id": null, "text": "Olá Donna,\ntens um minuto?", "language": "pt_pt"}
 ```
 
 A `null` `conversation_id` starts a new conversation. The Core stores the person's message, starts the reply and answers at once:
 
 ```json
-{"rpc": 4, "type": "chat_turn", "conversation_id": "…", "user_message_id": "…", "turn_id": "…"}
+{"rpc": 5, "type": "chat_turn", "conversation_id": "…", "user_message_id": "…", "turn_id": "…"}
 ```
 
 `turn_id` is the id of the reply being written. `user_message_id` is `null` for `chat_regenerate`, which discards the conversation's last reply and generates another from the same history. One reply is generated at a time, across all conversations and clients. If the model is not loaded the Core loads it in the background; the reply stays `streaming` with no text until the model is ready.
@@ -286,13 +286,13 @@ A `null` `conversation_id` starts a new conversation. The Core stores the person
 #### Reading a reply
 
 ```json
-{"rpc": 4, "type": "chat_poll", "turn_id": "…", "cursor": 0, "wait_ms": 20000}
+{"rpc": 5, "type": "chat_poll", "turn_id": "…", "cursor": 0, "wait_ms": 20000}
 ```
 
 `cursor` is a UTF-8 byte offset into the reply text, not a character count. The answer carries the text after it:
 
 ```json
-{"rpc": 4, "type": "chat_delta", "turn_id": "…", "text": "Sempre. ", "next_cursor": 8,
+{"rpc": 5, "type": "chat_delta", "turn_id": "…", "text": "Sempre. ", "next_cursor": 8,
  "status": "complete", "error": null,
  "stats": {"prompt_tokens": 412, "completion_tokens": 3, "first_token_ms": 180, "tokens_per_second_x10": 552},
  "proposal": "Reunião às 15h"}
@@ -321,19 +321,19 @@ The client appends `text` and passes `next_cursor` on the next poll, until `stat
 `list_conversations` returns the most recently updated first. With a `query`, only conversations with a message containing it (wildcard characters in the query are matched literally), each with a `snippet`: a short excerpt around the first match. Without one, `snippet` is `null`.
 
 ```json
-{"rpc": 4, "type": "conversations", "conversations": [
+{"rpc": 5, "type": "conversations", "conversations": [
   {"conversation_id": "…", "title": "Olá Donna", "created_at": "2026-10-03T18:49:12.994Z",
    "updated_at": "2026-10-03T18:50:01.120Z", "message_count": 4, "snippet": null}]}
 ```
 
 `get_conversation` answers `conversation` with `conversation_id`, `title`, `created_at`, `updated_at` and `messages`, oldest first. Each message has `message_id`, `role` (`user` or `assistant`), `content`, `status` (as above; a person's message is `complete`), `created_at`, `stats` and `proposal`.
 
-`delete_conversation` and `delete_all_conversations` answer `{"rpc": 4, "type": "deleted", "conversations": 1}` with the number removed. The text is removed from the database file and its write-ahead log, not only marked deleted. A conversation can be deleted while a reply is being written for it; the reply is cancelled.
+`delete_conversation` and `delete_all_conversations` answer `{"rpc": 5, "type": "deleted", "conversations": 1}` with the number removed. The text is removed from the database file and its write-ahead log, not only marked deleted. A conversation can be deleted while a reply is being written for it; the reply is cancelled.
 
 #### The model
 
 ```json
-{"rpc": 4, "type": "inference", "state": "ready", "profile": "primary", "model": "…",
+{"rpc": 5, "type": "inference", "state": "ready", "profile": "primary", "model": "…",
  "model_sha256": "…", "context_size": 16384, "gpu_layers": 999,
  "last_error": null, "load_ms": 6200, "last_stats": null,
  "retention_days": 0, "warmup_tokens_per_second_x10": 552, "slow": false}
@@ -362,6 +362,31 @@ The client appends `text` and passes `next_cursor` on the next poll, until `stat
 
 Text that does not satisfy `ChatText` or `SearchQuery` fails to decode and is refused as `malformed_request` like any other invalid field.
 
+### Push-to-talk (ADR 0025)
+
+Only present when `[voice]` is configured; otherwise every operation here is refused as `unavailable`. None takes audio, a path, a device or text to speak.
+
+| `type` | Fields | Reply |
+| --- | --- | --- |
+| `voice_status` | | `voice` |
+| `voice_listen` | | `voice`. Opens the microphone (starting the voice helper first if needed) and silences any reply being spoken |
+| `voice_submit` | `conversation_id` (nullable), `language` | `voice_turn`. Closes the microphone, transcribes, and sends the transcript like `chat_send`; the reply is spoken as it is written unless muted. The reply language is an explicit request in what was said, else the language heard, else `language` |
+| `voice_stop` | | `voice`. Closes the microphone without sending, and stops speaking |
+| `voice_set_muted` | `muted` | `voice` |
+
+A `voice` reply carries `state` (`disabled`, `off`, `loading`, `ready`, `listening`, `transcribing`, `speaking`, `paused_for_game`, `failed`), `muted`, the default `input` and `output` device names (shortened, for display), the helper's `load_ms`, `last_error` and `last_turn` (`audio_ms`, `stt_ms`, `heard`, `first_audio_ms` from release to the first sample played, and the `profile`, `donna` or `sofia`, that spoke). A `voice_turn` reply carries the `transcript`, the language `heard` (`en`, `pt_pt`, `other`, `unknown`) and `turn`, the `chat_turn` it started, or null when nothing was heard and nothing was sent; the reply is then read with `chat_poll` like any other.
+
+Errors: `conflict` for `voice_submit` when the microphone is not open; `unavailable` while a game runs, when the helper cannot start or the microphone cannot be opened (the message says why); the `chat_send` errors for the message itself.
+
+### Voice helper protocol, version 1
+
+Between the Core and `jarvis-voice` over the helper's stdio, one JSON object per line, at most 16 KiB, version key `voice`, decoded strictly on both sides (`jarvis_protocol::voice`). Audio never crosses it.
+
+- Core to helper: `configure` (`stt`, `voices`, `threads`; first and only once), `listen` (`max_ms`, 1 to 30000), `transcribe`, `discard`, `speak` (`seq`, `profile`, `text`: visible text of at most 1200 characters), `silence`.
+- Helper to Core: `ready` (`load_ms`, `input`, `output`), `listening`, `transcript` (`text`, `audio_ms`, `stt_ms`), `discarded`, `speaking` (`seq`, `synth_ms`), `spoken` (`seq`), `silenced`, `failed` (`message`, `fatal`).
+
+A frame that does not decode, or a second `configure`, ends the helper; an oversized or undecodable frame from the helper makes the Core stop it.
+
 ### Clipboard jobs
 
 `submit_clipboard_job` takes `text` (the clipboard text rules of ADR 0020: 1 to 1024 characters, plain) and answers with the queued `job`, like `submit_job`. In one transaction the Core stores the text as a payload, creates the job with the goal `copy payload:<payload_id>:<sha256>` and records `job_submitted`; the text is in no job, task, approval or audit record (ADR 0022). At most 16 payloads wait at once; beyond that the request is refused as `unavailable`. The payload is deleted in the transaction that ends its job, and by start-up recovery for a job that already ended. A job put back in the queue keeps it.
@@ -378,7 +403,7 @@ An `approval` reply carries what a person needs to decide: the tool, the derived
 
 ### Fixtures
 
-`tests/protocol/rpc/` holds valid examples that the Rust suite checks, among them `request/chat_send.json`, `request/chat_poll.json` and `response/chat_delta.json`. `tests/protocol/invalid/rpc/` holds frames that must be refused, among them `chat_send_without_conversation_field.json` (a nullable field must still be present) and `chat_send_with_invisible_text.json` (a bidirectional control in the text).
+`tests/protocol/rpc/` holds valid examples that the Rust suite checks, among them `request/chat_send.json`, `request/chat_poll.json`, `response/chat_delta.json`, `request/voice_submit.json` and `response/voice_turn.json`. `tests/protocol/invalid/rpc/` holds frames that must be refused, among them `chat_send_without_conversation_field.json` (a nullable field must still be present) and `chat_send_with_invisible_text.json` (a bidirectional control in the text).
 
 ### Audit events for the model
 

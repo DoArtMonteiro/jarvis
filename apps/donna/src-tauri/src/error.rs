@@ -74,6 +74,8 @@ impl DonnaError {
             RpcResponse::Conversation(_) => "conversation",
             RpcResponse::Deleted { .. } => "deleted",
             RpcResponse::Inference(_) => "inference",
+            RpcResponse::Voice(_) => "voice",
+            RpcResponse::VoiceTurn(_) => "voice_turn",
             RpcResponse::Error(_) => "error",
         };
         Self::Unexpected {

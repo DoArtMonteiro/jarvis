@@ -1,0 +1,4 @@
+{
+  "frame": "{\"rpc\":5,\"type\":\"voice_listen\",\"path\":\"C:/Users/someone/recording.wav\"}",
+  "error": "malformed_frame"
+}

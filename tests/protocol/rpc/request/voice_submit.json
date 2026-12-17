@@ -1,0 +1,6 @@
+{
+  "rpc": 5,
+  "type": "voice_submit",
+  "conversation_id": null,
+  "language": "auto"
+}

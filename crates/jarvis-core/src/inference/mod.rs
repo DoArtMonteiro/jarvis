@@ -1131,7 +1131,7 @@ async fn warm_up(port: u16, key: &str) -> Option<u32> {
 }
 
 /// Whether the governor reports a game: `None` until its first check.
-fn game_running(status: &GovernorStatus) -> Option<bool> {
+pub(crate) fn game_running(status: &GovernorStatus) -> Option<bool> {
     match (status.phase, status.reason) {
         (GovernorPhase::Held, Some(GovernorReason::Starting)) => None,
         (GovernorPhase::Off | GovernorPhase::Open, _) => Some(false),

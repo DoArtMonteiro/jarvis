@@ -363,8 +363,25 @@ kbd {
     inset 0 0 0 3px var(--paper),
     inset 0 0 0 4px rgba(184, 149, 90, 0.45);
 }
-.monogram[data-busy="true"] {
-  animation: breathe 1.6s ease-in-out infinite;
+.monogram {
+  position: relative;
+}
+/* A brass ring that breathes while Donna works: opacity only, no layout. */
+.monogram::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border: 1px solid var(--brass-lt);
+  border-radius: 4px;
+  opacity: 0;
+  pointer-events: none;
+}
+.monogram[data-busy="true"]::after {
+  opacity: 0.7;
+  animation: ring 2.4s ease-in-out infinite;
+}
+.core-card .monogram::after {
+  display: none;
 }
 .wordmark {
   font: 400 22px/1 var(--serif);
@@ -376,6 +393,31 @@ kbd {
   font-size: 12px;
   letter-spacing: 0.01em;
   color: var(--ivory-3);
+}
+/* Wraps instead of truncating: the state is never cut short. */
+.presence {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  line-height: 1.35;
+}
+.presence svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  margin-top: 1px;
+}
+.presence[data-tone="ok"] svg {
+  color: var(--ok);
+}
+.presence[data-tone="warn"] svg {
+  color: var(--warn);
+}
+.presence[data-tone="danger"] svg {
+  color: var(--danger);
+}
+.presence[data-tone="pending"] svg {
+  color: var(--pending);
 }
 .nav {
   display: grid;
@@ -990,6 +1032,10 @@ main {
   background: transparent;
   border-color: var(--line-2);
   color: var(--ink-3);
+  cursor: not-allowed;
+}
+.composer[data-blocked="true"] .btn.send:disabled {
+  border-style: dashed;
 }
 .btn.danger {
   color: var(--danger);
@@ -1116,18 +1162,48 @@ input[type="search"]::-webkit-search-cancel-button {
   letter-spacing: -0.005em;
   color: var(--ink);
 }
+/* One card holds the field and its actions; focus is shown on the card. */
 .cfield {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 10px;
+  gap: 4px 10px;
   align-items: end;
+  min-width: 0;
+  padding: 6px 8px 6px 4px;
+  background: var(--paper-hi);
+  border: 1px solid var(--field-line);
+  border-radius: 10px;
+  box-shadow:
+    inset 0 1px 2px rgba(35, 29, 22, 0.05),
+    0 1px 2px rgba(35, 29, 22, 0.06);
+  transition:
+    border-color var(--t),
+    box-shadow var(--t);
+}
+/* Only the field's own focus rings the card; a clicked button keeps its own ring. */
+.cfield:has(textarea:focus-visible) {
+  border-color: var(--brass-ink);
+  box-shadow:
+    inset 0 1px 2px rgba(35, 29, 22, 0.05),
+    0 0 0 2px var(--brass-ink);
 }
 .composer textarea {
   display: block;
-  padding: 10px 14px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
   font-size: 15.5px;
   line-height: 1.5;
   resize: none;
+}
+/* The card shows focus, so the field drops its own ring (the buttons keep theirs). */
+.composer textarea:focus,
+.composer textarea:focus-visible {
+  outline: none;
+  border: 0;
+  box-shadow: none;
 }
 .composer[data-variant="home"] .cfield {
   grid-template-columns: minmax(0, 1fr);
@@ -1136,15 +1212,22 @@ input[type="search"]::-webkit-search-cancel-button {
   min-height: 96px;
 }
 .composer[data-variant="chat"] textarea {
-  min-height: 44px;
+  min-height: 40px;
   max-height: 220px;
 }
 .composer[data-variant="chat"] .btn {
-  min-height: 44px;
-  padding: 0 20px;
+  min-height: 38px;
+  padding: 0 16px;
+}
+/* Blocked: the card recedes and the reason stays the loudest thing. */
+.composer[data-blocked="true"] .cfield {
+  background: var(--paper-lo);
+  border-style: dashed;
+  border-color: var(--line-2);
+  box-shadow: none;
 }
 .composer textarea:disabled {
-  background: var(--paper-lo);
+  background: transparent;
   color: var(--ink-3);
   cursor: not-allowed;
 }
@@ -1156,12 +1239,19 @@ input[type="search"]::-webkit-search-cancel-button {
   flex-wrap: wrap;
   min-height: 20px;
 }
+.composer[data-variant="home"] .cfoot {
+  padding: 0 0 0 10px;
+}
+.composer[data-variant="chat"] .cfoot {
+  padding: 0 2px;
+}
 .reason {
   display: inline-flex;
   align-items: flex-start;
   gap: 8px;
   font-size: 13.5px;
-  color: var(--ink-2);
+  font-weight: 500;
+  color: var(--ink);
 }
 .reason svg {
   width: 15px;
@@ -1173,6 +1263,86 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 .reason[data-tone="danger"] svg {
   color: var(--danger);
+}
+
+/* ---- voice: push-to-talk ------------------------------------------------------------------ */
+
+.cacts {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.btn.voice-btn {
+  width: 38px;
+  padding: 0;
+  border-color: var(--line-2);
+  color: var(--ink-2);
+  touch-action: none;
+  user-select: none;
+}
+.btn.voice-btn svg {
+  width: 18px;
+  height: 18px;
+}
+.btn.voice-btn[data-on="true"] {
+  background: var(--accent-ink);
+  border-color: var(--accent-ink);
+  color: var(--on-primary);
+}
+.voice-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-height: 24px;
+  padding: 0 2px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.voice-line svg {
+  width: 15px;
+  height: 15px;
+}
+.voice-line[data-kind="failed"] svg {
+  color: var(--danger);
+}
+.voice-line[data-kind="paused"] svg {
+  color: var(--warn);
+}
+.voice-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent-ink);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .voice-line[data-kind="listening"] .voice-dot {
+    animation: voice-pulse 1.2s ease-in-out infinite;
+  }
+}
+@keyframes voice-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+.voice-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+}
+.voice-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.btn.voice-small {
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+.btn.voice-small[aria-checked="false"] {
+  color: var(--ink-3);
 }
 
 /* ---- home: the decision slip and the desk pad ------------------------------------------ */
@@ -1551,7 +1721,7 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 .thread {
   display: grid;
-  gap: 38px;
+  gap: 34px;
 }
 .msg {
   display: grid;
@@ -1573,6 +1743,33 @@ input[type="search"]::-webkit-search-cancel-button {
 .who .time {
   font-variant-numeric: tabular-nums;
 }
+.who-stats {
+  margin-left: auto;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+/* The person's turns are short notes set to the right; Donna's replies keep
+   the full reading measure on the left, with a brass margin rule. */
+.msg[data-role="user"] {
+  justify-items: end;
+}
+.msg[data-role="assistant"] {
+  position: relative;
+  padding-left: 22px;
+}
+.msg[data-role="assistant"]::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 20px;
+  bottom: 4px;
+  width: 1px;
+  background: linear-gradient(180deg, rgba(184, 149, 90, 0.75), rgba(184, 149, 90, 0.08));
+}
+.msg[data-role="assistant"] > .who {
+  margin-left: -22px;
+}
 .who[data-role="assistant"] > span:first-child {
   color: var(--accent-ink);
 }
@@ -1585,9 +1782,12 @@ input[type="search"]::-webkit-search-cancel-button {
   flex: none;
 }
 .u {
-  padding: 13px 18px;
-  background: var(--paper-lo);
-  border-radius: var(--r);
+  max-width: min(560px, 85%);
+  padding: 11px 16px;
+  border: 1px solid var(--paper-line);
+  border-radius: 12px 12px 3px 12px;
+  background: var(--paper-hi);
+  box-shadow: 0 8px 20px -16px rgba(35, 29, 22, 0.45);
   font-size: 15.5px;
   line-height: 1.55;
   color: var(--ink);
@@ -1670,22 +1870,20 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 .thinking {
   display: inline-flex;
-  gap: 6px;
+  align-items: center;
+  gap: 12px;
   padding: 8px 0;
+  font: italic 400 15px/1.4 var(--serif);
+  color: var(--ink-2);
 }
-.thinking span {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--brass);
-  opacity: 0.4;
-  animation: dot 1.2s ease-in-out infinite;
-}
-.thinking span:nth-child(2) {
-  animation-delay: 0.15s;
-}
-.thinking span:nth-child(3) {
-  animation-delay: 0.3s;
+/* A brass line with a glint passing along it. */
+.thinking-line {
+  width: 36px;
+  height: 2px;
+  border-radius: 1px;
+  background: linear-gradient(90deg, var(--brass) 0%, var(--brass-lt) 50%, var(--brass) 100%) 0 0 / 200% 100%;
+  opacity: 0.8;
+  animation: shimmer 1.8s ease-in-out infinite;
 }
 .fail {
   display: flex;
@@ -1788,15 +1986,24 @@ input[type="search"]::-webkit-search-cancel-button {
   display: grid;
   gap: 12px;
   margin-top: 6px;
-  padding: 16px 18px;
+  padding: 16px 20px 18px;
   border: 1px solid var(--paper-line);
-  border-radius: var(--r);
+  border-top: 2px solid var(--brass);
+  border-radius: 2px 2px var(--r) var(--r);
   background: var(--paper-hi);
+  box-shadow: 0 14px 28px -22px rgba(35, 29, 22, 0.55);
 }
 .proposal-title {
-  font-size: 14px;
-  font-weight: 600;
+  font: italic 400 15px/1.4 var(--serif);
   color: var(--ink-2);
+}
+/* The exact text, set off by a rule rather than a second box. */
+.proposal .quote {
+  padding: 2px 0 2px 14px;
+  border: 0;
+  border-left: 2px solid var(--paper-line-2);
+  border-radius: 0;
+  background: none;
 }
 .quote {
   max-height: 300px;
@@ -2690,15 +2897,17 @@ input[type="search"]::-webkit-search-cancel-button {
     opacity: 0;
   }
 }
-@keyframes dot {
-  40% {
-    opacity: 1;
-    transform: translateY(-3px);
+@keyframes ring {
+  50% {
+    opacity: 0.2;
   }
 }
-@keyframes breathe {
-  50% {
-    opacity: 0.6;
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
   }
 }
 @keyframes slide {
@@ -2740,8 +2949,13 @@ input[type="search"]::-webkit-search-cancel-button {
   .navb:not([aria-current]):active {
     transform: none;
   }
-  .caret {
+  .caret,
+  .monogram::after,
+  .thinking-line {
     animation: none !important;
+  }
+  .thinking-line {
+    background-position: 0 0;
   }
   .loading-line::after {
     animation: none !important;
@@ -2789,6 +3003,11 @@ input[type="search"]::-webkit-search-cancel-button {
 
 /* Windows high-contrast themes: let the system colours through, keep shapes. */
 @media (forced-colors: active) {
+  /* Shadows are dropped in high contrast: show the composer's focus as an outline. */
+  .cfield:has(textarea:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
   .navb[aria-current="page"],
   .conv[aria-current="true"],
   .aitem[aria-current="true"],

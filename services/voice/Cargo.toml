@@ -1,0 +1,52 @@
+[package]
+name = "jarvis-voice"
+description = "Donna's voice helper: push-to-talk capture, local speech recognition and speech synthesis, supervised by the JARVIS Core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+
+# Built on its own, like the desktop app: sherpa-onnx links native libraries
+# that the Core's workspace (and its Linux CI) does not need. Build with
+# SHERPA_ONNX_LIB_DIR pointing at the pinned sherpa-onnx release (see
+# services/voice/README.md); without it, sherpa-onnx-sys downloads one.
+[workspace]
+
+[lib]
+name = "jarvis_voice"
+path = "src/lib.rs"
+
+[[bin]]
+name = "jarvis-voice"
+path = "src/main.rs"
+
+[dependencies]
+jarvis-protocol = { path = "../../crates/jarvis-protocol" }
+sherpa-onnx = { version = "=1.13.8", default-features = false, features = ["shared"] }
+cpal = "0.16"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[features]
+# Test builds only: read the capture from inject.wav beside the executable
+# instead of the microphone (see src/device.rs). Never in a release for use.
+inject = []
+
+[dev-dependencies]
+memory-stats = "1"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+dbg_macro = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true

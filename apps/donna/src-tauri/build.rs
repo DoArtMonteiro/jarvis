@@ -22,6 +22,11 @@ const COMMANDS: &[&str] = &[
     "submit_copy_proposal",
     "get_job",
     "list_jobs",
+    "voice_status",
+    "voice_listen",
+    "voice_submit",
+    "voice_stop",
+    "voice_set_muted",
 ];
 
 fn main() {

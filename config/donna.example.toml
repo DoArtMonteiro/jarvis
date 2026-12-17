@@ -70,6 +70,45 @@ path = "CHANGE ME: <models>/Huihui-Qwen3.5-9B-abliterated.Q4_K_M.gguf"
 sha256 = "ea1858ef4dc4b648b8dbb44612962a0333e945060dd0545ac0f28d7c4416e4b3"
 gpu_layers = 0
 
+# Push-to-talk voice (ADR 0025). Remove this section to turn voice off. The
+# helper and its models are described in services/voice/README.md. Each
+# sha256 pins every file the helper loads from that folder: run
+# `sha256sum -t <files> | sha256sum` in it, with the files in the order the
+# README lists for the engine.
+[voice]
+helper = "CHANGE ME: <voice>/jarvis-voice.exe"
+threads = 8
+# The helper and its models are unloaded after this long unused.
+idle_unload_ms = 600000
+max_listen_ms = 30000
+
+[voice.stt]
+engine = "whisper"
+dir = "CHANGE ME: <models>/sherpa-onnx-whisper-turbo"
+file = "turbo"
+sha256 = "ae6db5daefbbbd2787848fe28a4e10ad3280dddba5679717903808db9d8bc7cb"
+
+# English: Kokoro v1.0, British female "bf_isabella" (speaker 22), read with
+# the British lexicon ("en-gb"). Apache-2.0. Donna's voice for Voice V1.
+[voice.donna]
+engine = "kokoro"
+dir = "CHANGE ME: <models>/kokoro-multi-lang-v1_0"
+lang = "en-gb"
+speaker = 22
+sha256 = "d1af7cbecc9f01829fd99c2c2c3b85f0497df2a06541707340f10f61760d7782"
+
+# European Portuguese: the native PT-PT female Piper voice "dii" (high),
+# from OpenVoiceOS, CC BY-NC-SA 4.0 (non-commercial use only). Sofia must
+# sound like Portugal: voices whose Portuguese is a generic or Brazilian
+# "pt" (Supertonic, Kokoro) were rejected in listening tests. Remove this
+# section to keep Portuguese replies on screen only: Donna then speaks only
+# English, never Portuguese in an English voice.
+[voice.sofia]
+engine = "piper"
+dir = "CHANGE ME: <models>/vits-piper-pt_PT-dii-high"
+file = "pt_PT-dii-high.onnx"
+sha256 = "e3f14bff5dc10f5e9af8f9134def08e5af79d153f4a4ac9ff01f89da34c75a80"
+
 [policy]
 "system.info" = "allow"
 "filesystem.read.fixture" = "allow"

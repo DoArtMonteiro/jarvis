@@ -38,6 +38,7 @@ fn rpc_state(dir: &std::path::Path, pipe: &str) -> RpcState {
         started: Instant::now(),
         core_version: "test",
         inference: None,
+        voice: None,
     }
 }
 
@@ -200,7 +201,7 @@ async fn a_client_that_writes_late_is_still_served() {
                 .open(&name)
                 .unwrap();
             std::thread::sleep(Duration::from_millis(300));
-            pipe.write_all(b"{\"rpc\":4,\"type\":\"health\"}\n")
+            pipe.write_all(b"{\"rpc\":5,\"type\":\"health\"}\n")
                 .unwrap();
             let mut line = String::new();
             std::io::BufReader::new(pipe).read_line(&mut line).unwrap();

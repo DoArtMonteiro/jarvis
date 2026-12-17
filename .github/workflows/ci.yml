@@ -116,6 +116,48 @@ jobs:
       - name: Rust tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked
 
+  voice:
+    name: Voice helper (Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: services/voice
+        shell: bash
+    env:
+      SHERPA_ONNX_VERSION: "1.13.8"
+      SHERPA_ONNX_SHA256: "6dffdc715a4465b989446a6105265d2cb345e7101591a17d35534b6758f6e8df"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: services/voice
+      # The pinned sherpa-onnx build, checked against its SHA-256, instead
+      # of the unverified download the sherpa-onnx build script would make.
+      - name: sherpa-onnx libraries
+        run: |
+          name="sherpa-onnx-v${SHERPA_ONNX_VERSION}-win-x64-shared-MT-Release"
+          # GNU tar in Git Bash cannot use the Windows form of RUNNER_TEMP
+          # (D:\a\_temp) for -C, so work with the POSIX form of the path.
+          tmp="$(cygpath -u "$RUNNER_TEMP")"
+          curl -sSfL -o "$tmp/sherpa.tar.bz2" \
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/v${SHERPA_ONNX_VERSION}/${name}.tar.bz2"
+          echo "${SHERPA_ONNX_SHA256}  $tmp/sherpa.tar.bz2" | sha256sum -c -
+          tar -xjf "$tmp/sherpa.tar.bz2" -C "$tmp"
+          test -d "$tmp/$name/lib"
+          echo "SHERPA_ONNX_LIB_DIR=$RUNNER_TEMP/$name/lib" >> "$GITHUB_ENV"
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --release --all-targets --locked -- -D warnings
+      - name: Clippy (test build that reads a file instead of the microphone)
+        run: cargo clippy --release --all-targets --locked --features inject -- -D warnings
+      # Unit tests only: CI has no microphone, speakers or models.
+      - name: Tests
+        run: cargo test --release --locked
+
   msrv:
     name: Minimum Rust version
     runs-on: ubuntu-latest

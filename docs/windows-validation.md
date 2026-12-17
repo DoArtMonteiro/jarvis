@@ -232,11 +232,41 @@ A profile is a folder holding the configuration and, in its `app` subfolder, the
 - Record the app's idle memory and CPU, and whether Windows Defender SmartScreen or the firewall prompted for the app or the server.
 - Check every screen at 100, 125 and 150 % display scaling, set in Windows, and in a small and a large window: nothing overlaps or scrolls sideways. Use every screen from the keyboard alone, and with Narrator: an approval's full arguments are read out before its buttons.
 
+## 13. Push-to-talk voice
+
+**LOCAL WINDOWS VERIFICATION REQUIRED** if you configure `[voice]` (ADR 0025). CI never opens a microphone or plays audio. It proves the helper protocol, the configuration checks, the reply splitting and the language routing. It cannot prove how the helper, the audio devices and the speech models behave on Windows.
+
+Build the helper (`services/voice/README.md`), pin its models in the configuration, and start the Core as a standard user. Record the input and output devices the app shows.
+
+**Start, environment and stop**
+
+- Before the first press, no `jarvis-voice` process runs. Press and hold to talk: the app shows the voice loading, then listening; `jarvis-voice` is a child of the Core with a commit limit, no child processes and kill-on-close (Process Explorer). End the Core abruptly: the helper exits with it.
+- Change one byte of a copy of a model file and point the configuration at its folder: the first press fails with a pin mismatch and no helper starts.
+- Leave voice unused for longer than `idle_unload_ms`: the helper exits and its memory is freed.
+
+**A spoken turn, in each language**
+
+- Hold, say a short question in English, release. The transcript appears as your message, the reply streams, and Donna says it while it is still being written, in a British voice (`bf_isabella`: "schedule" with a soft *sh*, no *r* at the end of "water"). Record the release-to-first-sound time the System screen shows.
+- Same in European Portuguese: Sofia answers in Portuguese. Without `[voice.sofia]`, the Portuguese reply appears on screen and nothing is said. Then, in Portuguese, ask for an answer in English ("responde em inglês ..."): the reply is in English and Donna says it.
+- A follow-up question that refers to the previous one is answered in context (same conversation).
+- Press Stop (or Escape, or press to talk again) while a reply is spoken: speech stops at once. Mute spoken replies: the next spoken question gets a reply on screen only.
+- Hold without speaking, then release: nothing is sent and the app says nothing was heard. A tap shorter than a quarter of a second sends nothing.
+
+**Nothing kept**
+
+- After several turns, search the profile folder, `%TEMP%` and the helper's folder for new `.wav`, `.pcm` or other audio files: there must be none. The Core's log holds no transcript.
+
+**Games**
+
+- Start a configured game (or a harmless program renamed to a configured name). Within about one poll interval the helper exits; pressing to talk is refused with a reason. After the game ends and the resume delay passes, the next press works again.
+- Record the helper's memory and CPU while loaded and idle, during a turn, and confirm it is gone while the game runs.
+
 ## Results
 
 | Item | Result | Notes |
 | --- | --- | --- |
 | Rust and Python versions, interpreter kind | | |
+| Push-to-talk voice (section 13): devices, first-sound time, nothing kept, game stop | | |
 | Isolation check as a normal user (first and second run time) | | |
 | No prompt, account, sign-in or desktop switch | | |
 | UI restrictions on a desktop session (terminal used) | | |

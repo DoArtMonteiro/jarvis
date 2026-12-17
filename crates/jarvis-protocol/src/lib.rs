@@ -20,6 +20,7 @@ mod rpc;
 mod task;
 mod text;
 mod tools;
+mod voice;
 
 pub use agent::{
     AgentDecodeError, AgentFault, AgentHealth, AgentLabel, AgentOperation, AgentOutcome,
@@ -55,6 +56,12 @@ pub use text::{Goal, Summary, strip_hidden};
 pub use tools::{
     CallError, FixtureContent, ReadFixtureArgs, RelativePath, SystemInfo, SystemInfoArgs, ToolCall,
     ToolResult, WriteFileArgs, WriteOutcome,
+};
+pub use voice::{
+    CoreToVoice, HeardLanguage, MAX_LISTEN_MS, MAX_VOICE_FRAME_BYTES, SpokenText, SttSpec, VoiceId,
+    VoiceModelSpec, VoiceProfileSpec, VoiceState, VoiceToCore, VoiceTurn, VoiceTurnStats,
+    VoiceVersion, VoiceView, decode_core_to_voice, decode_voice_to_core, encode_core_to_voice,
+    encode_voice_to_core,
 };
 
 /// Version of the wire protocol. Every frame carries it, and the Core accepts

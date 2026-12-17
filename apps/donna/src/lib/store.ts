@@ -17,7 +17,9 @@ import type {
   MessageView,
   StatusEvent,
   StreamErrorEvent,
+  VoiceView,
 } from "./types";
+import { createSerial, isShortPress } from "./voice";
 
 export type CoreView = "connecting" | StatusEvent["core"];
 
@@ -83,11 +85,18 @@ export interface State {
   turnErrors: Record<string, string>;
   proposals: Record<string, ProposalState>;
   toasts: Toast[];
-  announcement: string;
   contextError: string | null;
   /** The composer texts; kept here so they survive screen changes. */
   draft: string;
   homeDraft: string;
+  /** Push-to-talk, as the Core reports it; null when it has none to report. */
+  voice: VoiceView | null;
+  /** Local time (ms) the microphone opened; null when it is closed. */
+  listenSince: number | null;
+  /** The person is holding the talk control right now. */
+  voiceHeld: boolean;
+  /** A short-lived hint under the composer. */
+  voiceNotice: "short" | "nothing" | "ready" | null;
 }
 
 const SETTINGS_KEY = "donna.settings";
@@ -147,10 +156,13 @@ function initialState(): State {
     turnErrors: {},
     proposals: {},
     toasts: [],
-    announcement: "",
     contextError: null,
     draft: "",
     homeDraft: "",
+    voice: null,
+    listenSince: null,
+    voiceHeld: false,
+    voiceNotice: null,
   };
 }
 
@@ -519,7 +531,6 @@ async function finishTurn(
   } else {
     setState({ streaming: null });
   }
-  setState({ announcement: t("doneAnnouncement") });
   const epoch = turnEpoch;
   if (id && state.activeId === id) {
     try {
@@ -557,6 +568,198 @@ function onStreamError(event: StreamErrorEvent): void {
     text: state.streaming.text,
     delta: null,
     error: errorText(event.error),
+  });
+}
+
+// ---- voice ------------------------------------------------------------------
+// The Core's helper records, transcribes and speaks; the app only relays the
+// press and release and follows the reply like a typed one.
+
+/** Adopt the Core's voice view and keep the listening clock in step. */
+export function setVoice(voice: VoiceView | null): void {
+  const listening = voice?.state === "listening";
+  setState((s) => ({
+    voice,
+    listenSince: listening ? (s.listenSince ?? Date.now()) : s.voiceHeld ? s.listenSince : null,
+  }));
+}
+
+let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+function voiceNotice(voiceNotice: "short" | "nothing" | "ready"): void {
+  setState({ voiceNotice });
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => setState({ voiceNotice: null }), 4000);
+}
+
+export type TalkSource = "pointer" | "key" | "shortcut";
+interface Hold {
+  source: TalkSource;
+  startedAt: number;
+  /** The Core has confirmed the microphone is open. */
+  open: boolean;
+  /** The person let go (or cancelled) already. */
+  released: boolean;
+  listening: Promise<boolean>;
+}
+let hold: Hold | null = null;
+
+/** Every talk call goes through here: each RPC starts after the previous one resolved. */
+const talkOps = createSerial();
+
+export const talkSource = (): TalkSource | null => hold?.source ?? null;
+
+/** Voice may start from Home or Chat while no reply is being written. */
+export function canStartTalking(): boolean {
+  const busy = state.streaming !== null || state.sending;
+  return (
+    state.core === "ok" &&
+    (state.view === "home" || state.view === "chat") &&
+    !busy &&
+    state.voice !== null &&
+    ["off", "ready", "speaking", "failed"].includes(state.voice.state)
+  );
+}
+
+/** Push-to-talk pressed: ask the Core to open the microphone. */
+export function beginTalk(source: TalkSource): void {
+  // The polled voice state lags; the store's own in-flight work does not.
+  if (hold || talkOps.pending > 0 || !canStartTalking()) return;
+  const current: Hold = {
+    source,
+    startedAt: Date.now(),
+    open: false,
+    released: false,
+    listening: Promise.resolve(false),
+  };
+  setState({ voiceHeld: true, listenSince: current.startedAt, voiceNotice: null });
+  current.listening = talkOps
+    .run(() => api.voiceListen())
+    .then((view) => {
+      current.open = true;
+      setVoice(view);
+      return true;
+    })
+    .catch((error: unknown) => {
+      toast(errorText(error), "error");
+      if (current.released) {
+        void stopVoice(); // harmless when nothing is open
+      } else if (hold === current) {
+        hold = null;
+        setState({ voiceHeld: false, listenSince: null });
+      }
+      return false;
+    });
+  hold = current;
+}
+
+/** Released (send) or abandoned (cancel). Late releases do nothing. */
+export async function endTalk(cancel = false): Promise<void> {
+  const current = hold;
+  if (!current) return;
+  hold = null;
+  current.released = true;
+  // Cold start: the voice was still loading when the person let go.
+  const early = !current.open;
+  setState({ voiceHeld: false });
+  if (!(await current.listening)) {
+    setState({ listenSince: null });
+    return;
+  }
+  if (cancel) return void stopVoice();
+  if (early) {
+    await stopVoice();
+    voiceNotice("ready");
+    return;
+  }
+  if (isShortPress(Date.now() - current.startedAt)) {
+    await stopVoice();
+    voiceNotice("short");
+    return;
+  }
+  await talkOps.run(submitVoice);
+}
+
+/** The page is going away: close the microphone if the app thinks it is open. Best effort. */
+export function stopVoiceOnUnload(): void {
+  if (hold || state.voice?.state === "listening") void api.voiceStop().catch(() => {});
+}
+
+/** Escape while the microphone is open: cancel, send nothing. True when it was used. */
+export function cancelListening(): boolean {
+  if (hold) {
+    void endTalk(true);
+    return true;
+  }
+  if (state.voice?.state === "listening") {
+    void stopVoice();
+    return true;
+  }
+  return false;
+}
+
+/** Discard the capture and silence any reply. */
+export function stopVoice(): Promise<void> {
+  return talkOps.run(async () => {
+    try {
+      setVoice(await api.voiceStop());
+    } catch (error) {
+      toast(errorText(error), "error");
+      setState({ listenSince: null });
+    }
+  });
+}
+
+async function submitVoice(): Promise<void> {
+  // Home starts a new conversation; elsewhere the open one continues.
+  const fresh = state.view === "home";
+  const conversationId = fresh ? null : state.activeId;
+  turnEpoch += 1;
+  setState({ sending: true });
+  try {
+    const result = await api.voiceSubmit(conversationId, chatLanguage());
+    const turn = result.turn;
+    if (!turn) {
+      setState({ sending: false });
+      voiceNotice("nothing");
+      return;
+    }
+    const userMessage: MessageView = {
+      message_id: turn.user_message_id ?? localId(),
+      role: "user",
+      content: result.transcript,
+      status: "complete",
+      created_at: new Date().toISOString(),
+      stats: null,
+      proposal: null,
+    };
+    setState((s) => ({
+      view: "chat",
+      historyOpen: false,
+      messages: [...(fresh ? [] : s.messages), userMessage],
+      activeId: turn.conversation_id,
+      sending: false,
+      streaming: { turnId: turn.turn_id, text: "" },
+    }));
+    follow(turn.turn_id, turn.conversation_id);
+    void refreshConversations();
+  } catch (error) {
+    setState({ sending: false, listenSince: null });
+    void stopVoice(); // never leave the app believing the microphone is open
+    const e = asDonnaError(error);
+    toast(
+      e.kind === "rpc" && e.code === "conflict" ? t("chatBusy") : `${t("sendFailed")} ${errorText(e)}`,
+      "error",
+    );
+  }
+}
+
+export function setVoiceMuted(muted: boolean): Promise<void> {
+  return talkOps.run(async () => {
+    try {
+      setVoice(await api.voiceSetMuted(muted));
+    } catch (error) {
+      toast(errorText(error), "error");
+    }
   });
 }
 
@@ -775,6 +978,7 @@ function onStatus(event: StatusEvent): void {
     inferenceError: event.inference_error,
     everConnected: state.everConnected || event.core === "ok",
   });
+  setVoice(event.core === "ok" ? (event.voice ?? null) : null);
   if (event.core === "ok" && !wasOk) {
     void refreshConversations();
     void refreshApprovals();
