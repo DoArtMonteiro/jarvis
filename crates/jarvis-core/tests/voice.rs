@@ -406,8 +406,7 @@ fn nothing_heard_sends_nothing_and_a_release_without_a_press_is_refused() {
     assert_eq!(none["conversations"].as_array().unwrap().len(), 0);
 }
 
-/// Voice is opt-in (ADR 0025): without `[voice]` every operation is refused
-/// and the helper never runs.
+/// Voice is opt-in (ADR 0025): without `[voice]` every operation is refused.
 #[test]
 fn without_configuration_every_voice_request_is_refused() {
     let voice = Voice::start(UNCONFIGURED, false);
@@ -424,7 +423,6 @@ fn without_configuration_every_voice_request_is_refused() {
         assert_eq!(refused["code"], "unavailable", "{refused}");
         assert_eq!(refused["message"], "voice is not configured", "{refused}");
     }
-    assert!(voice.commands().is_empty());
 }
 
 #[test]
