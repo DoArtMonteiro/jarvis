@@ -600,8 +600,6 @@ interface Hold {
   /** The person let go (or cancelled) already. */
   released: boolean;
   listening: Promise<boolean>;
-  /** Cancelling the reply this press interrupted. */
-  interrupted: Promise<void>;
   /** A status poll has shown the microphone open. */
   seenListening: boolean;
 }
@@ -643,11 +641,12 @@ export function beginTalk(source: TalkSource): void {
     open: false,
     released: false,
     listening: Promise.resolve(false),
-    // Not awaited before listening: the microphone must open with the press.
-    interrupted: stopGenerating(),
     seenListening: false,
   };
   setState({ voiceHeld: true, listenSince: current.startedAt, voiceNotice: null });
+  // Interrupt a reply still being written: the Core writes one at a time.
+  // Never awaited, so neither opening nor closing the microphone waits for it.
+  void stopGenerating();
   current.listening = talkOps
     .run(() => api.voiceListen())
     .then((view) => {
@@ -695,8 +694,6 @@ export async function endTalk(cancel = false): Promise<void> {
     voiceNotice("short");
     return;
   }
-  // The Core writes one reply at a time.
-  await current.interrupted;
   await talkOps.run(submitVoice);
 }
 

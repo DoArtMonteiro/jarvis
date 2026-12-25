@@ -100,20 +100,17 @@ describe("pressing to talk while the reply is spoken", () => {
     api.voiceListen.mockClear();
   });
 
-  it("cancels the reply being written and submits only once that is done", async () => {
-    let cancelled: (value: unknown) => void = () => {};
-    api.chatCancel.mockImplementation(() => new Promise((resolve) => (cancelled = resolve)));
+  it("cancels the reply being written, and never waits for that to close the microphone", async () => {
+    api.chatCancel.mockImplementation(() => new Promise(() => {}));
     api.voiceSubmit.mockClear();
     await press();
     expect(api.chatCancel).toHaveBeenCalledWith("t1");
     expect(api.voiceListen).toHaveBeenCalledTimes(1);
 
+    // Submitting is what closes the microphone.
     clock += 1000;
-    const released = store.endTalk();
+    void store.endTalk();
     await flush();
-    expect(api.voiceSubmit).not.toHaveBeenCalled();
-    cancelled(null);
-    await released;
     expect(api.voiceSubmit).toHaveBeenCalledTimes(1);
   });
 
