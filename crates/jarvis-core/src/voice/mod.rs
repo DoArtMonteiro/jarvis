@@ -22,9 +22,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use jarvis_protocol::{
-    ChatLanguage, ChatText, ConversationId, CoreToVoice, MessageId, SpokenText, SttSpec, VoiceId,
-    VoiceModelSpec, VoiceProfileSpec, VoiceState, VoiceToCore, VoiceTurn, VoiceTurnStats,
-    VoiceView,
+    ChatLanguage, ChatText, ConversationId, CoreToVoice, MessageId, MessageStatus, SpokenText,
+    SttSpec, VoiceId, VoiceModelSpec, VoiceProfileSpec, VoiceState, VoiceToCore, VoiceTurn,
+    VoiceTurnStats, VoiceView,
 };
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
@@ -81,6 +81,9 @@ struct Inner {
     starting: Option<Arc<Helper>>,
     /// Counts microphone openings, so a late close does not end a newer one.
     listen_epoch: u64,
+    /// Counts releases of the talk control, so one that arrives before the
+    /// microphone is opened keeps it closed.
+    releases: u64,
 }
 
 /// A file's size and modification time, to notice a change after its pin
@@ -131,6 +134,7 @@ impl Voice {
                 helper_pid: None,
                 starting: None,
                 listen_epoch: 0,
+                releases: 0,
             }),
             talk: tokio::sync::Mutex::new(()),
             helper: tokio::sync::Mutex::new(None),
@@ -179,6 +183,9 @@ impl Voice {
 
     /// Push-to-talk pressed.
     pub async fn listen(self: &Arc<Self>) -> Result<VoiceView, VoiceError> {
+        // Read before waiting: a release from here on, while the models load
+        // say, cancels this press.
+        let releases = self.inner().releases;
         let _talk = self.talk.lock().await;
         if self.inner().game {
             return Err(VoiceError::Paused);
@@ -186,6 +193,21 @@ impl Voice {
         self.silence().await;
         let helper = self.ensure_helper().await?;
         let max_ms = u32::try_from(self.config.max_listen.as_millis()).unwrap_or(u32::MAX);
+        let epoch = {
+            let mut inner = self.inner();
+            (inner.releases == releases).then(|| {
+                // From here the microphone may be open.
+                inner.state = VoiceState::Listening;
+                inner.last_error = None;
+                inner.last_used = Instant::now();
+                inner.listen_epoch += 1;
+                inner.listen_epoch
+            })
+        };
+        let Some(epoch) = epoch else {
+            return Ok(self.status());
+        };
+        self.close_after_limit(epoch);
         if let Err(error) = helper
             .request(&CoreToVoice::Listen { max_ms }, REPLY_TIMEOUT, |m| {
                 matches!(m, VoiceToCore::Listening {})
@@ -194,15 +216,6 @@ impl Voice {
         {
             return Err(self.helper_failed(&helper, error).await);
         }
-        let epoch = {
-            let mut inner = self.inner();
-            inner.state = VoiceState::Listening;
-            inner.last_error = None;
-            inner.last_used = Instant::now();
-            inner.listen_epoch += 1;
-            inner.listen_epoch
-        };
-        self.close_after_limit(epoch);
         Ok(self.status())
     }
 
@@ -221,12 +234,8 @@ impl Voice {
             if !open {
                 return;
             }
-            if let Some(helper) = voice.current_helper().await {
-                let _ = helper
-                    .request(&CoreToVoice::Discard {}, REPLY_TIMEOUT, |m| {
-                        matches!(m, VoiceToCore::Discarded {})
-                    })
-                    .await;
+            if voice.close_microphone().await.is_err() {
+                return;
             }
             let mut inner = voice.inner();
             inner.state = VoiceState::Ready;
@@ -244,14 +253,16 @@ impl Voice {
         conversation: Option<ConversationId>,
         setting: ChatLanguage,
     ) -> Result<VoiceTurn, VoiceError> {
+        self.inner().releases += 1;
         let _talk = self.talk.lock().await;
         if self.inner().state != VoiceState::Listening {
             return Err(VoiceError::NotListening);
         }
         let released = Instant::now();
         let Some(helper) = self.current_helper().await else {
+            // Not heard from any more, though perhaps still running.
+            self.stop_helper(VoiceState::Off).await;
             let mut inner = self.inner();
-            inner.state = VoiceState::Off;
             inner.last_error = Some("the voice helper stopped while listening".into());
             return Err(VoiceError::NotListening);
         };
@@ -310,19 +321,33 @@ impl Voice {
 
     /// Close the microphone without sending, and stop speaking.
     pub async fn stop(&self) -> VoiceView {
+        self.inner().releases += 1;
         let _talk = self.talk.lock().await;
         self.silence().await;
-        if let Some(helper) = self.current_helper().await
-            && self.inner().state == VoiceState::Listening
-        {
-            let _ = helper
-                .request(&CoreToVoice::Discard {}, REPLY_TIMEOUT, |m| {
-                    matches!(m, VoiceToCore::Discarded {})
-                })
-                .await;
+        if self.inner().state == VoiceState::Listening && self.close_microphone().await.is_ok() {
             self.set_state(VoiceState::Ready);
         }
         self.status()
+    }
+
+    /// Close the microphone. A helper that does not confirm it did is
+    /// stopped: only then is it certain that nothing is listening.
+    async fn close_microphone(&self) -> Result<(), VoiceError> {
+        // Not `current_helper`: one the Core can no longer hear may still run.
+        let Some(helper) = self.helper.lock().await.clone() else {
+            return Ok(());
+        };
+        let discarded = helper
+            .request(&CoreToVoice::Discard {}, REPLY_TIMEOUT, |m| {
+                matches!(m, VoiceToCore::Discarded {})
+            })
+            .await;
+        let Err(error) = discarded else {
+            return Ok(());
+        };
+        tracing::warn!(%error, "the microphone was not confirmed closed: voice helper stopped");
+        self.stop_helper(VoiceState::Failed).await;
+        Err(self.fail(&format!("the voice helper was stopped: {error}")))
     }
 
     pub async fn set_muted(&self, muted: bool) -> VoiceView {
@@ -392,7 +417,7 @@ impl Voice {
             if let Some(Err(error)) = &outcome {
                 tracing::warn!(%error, "a spoken reply stopped early");
             }
-            if current && matches!(outcome, Some(Err(_))) {
+            if current && matches!(outcome, Some(Ok(true) | Err(_))) {
                 let _ = helper
                     .request(&CoreToVoice::Silence {}, REPLY_TIMEOUT, |m| {
                         matches!(m, VoiceToCore::Silenced {})
@@ -413,15 +438,17 @@ impl Voice {
         });
     }
 
+    /// Returns whether the reply was cancelled, so that whatever is still
+    /// queued must not be played.
     async fn follow_and_speak(
         &self,
         helper: &Helper,
         turn: MessageId,
         language: ChatLanguage,
         released: Instant,
-    ) -> Result<(), VoiceError> {
+    ) -> Result<bool, VoiceError> {
         let Some(inference) = self.inference.as_ref() else {
-            return Ok(());
+            return Ok(false);
         };
         let mut progress = helper.progress();
         let failures_before = progress.borrow_and_update().failures;
@@ -432,6 +459,9 @@ impl Voice {
         let mut first_seq = None;
         loop {
             let delta = inference.poll(turn, cursor, Duration::from_secs(2)).await?;
+            if delta.status == MessageStatus::Cancelled {
+                return Ok(true);
+            }
             cursor = delta.next_cursor;
             let done = delta.status.is_final();
             let mut sentences = splitter.push(&delta.text);
@@ -447,7 +477,7 @@ impl Voice {
                 // No European Portuguese voice is configured: the reply is
                 // shown, never said in another language's voice.
                 if chosen == VoiceId::Sofia && self.config.sofia.is_none() {
-                    return Ok(());
+                    return Ok(false);
                 }
                 let seq = {
                     let mut inner = self.inner();
@@ -473,7 +503,7 @@ impl Voice {
             }
         }
         let Some(last) = last_seq else {
-            return Ok(());
+            return Ok(false);
         };
         // Wait for playback to finish, noting when it began. A failure the
         // helper reports, or a long silence from it, ends the wait.
@@ -494,7 +524,7 @@ impl Voice {
                 }
             }
             if current.spoken >= last {
-                return Ok(());
+                return Ok(false);
             }
             if current.gone {
                 return Err(VoiceError::Unavailable("the voice helper stopped".into()));
@@ -506,7 +536,7 @@ impl Voice {
             }
             match tokio::time::timeout(PLAYBACK_STALL, progress.changed()).await {
                 Ok(Ok(())) => {}
-                Ok(Err(_)) => return Ok(()),
+                Ok(Err(_)) => return Ok(false),
                 Err(_) => {
                     return Err(VoiceError::Unavailable(
                         "the speakers stopped playing the reply".into(),
@@ -611,8 +641,17 @@ impl Voice {
         match error {
             // The helper is fine; the operation is not (no microphone, say).
             HelperError::Failed(message) if helper.is_alive() => {
+                if let Err(error) = self.close_microphone().await {
+                    return error;
+                }
                 let mut inner = self.inner();
-                inner.state = VoiceState::Ready;
+                // A game that started meanwhile has its own state.
+                if matches!(
+                    inner.state,
+                    VoiceState::Listening | VoiceState::Transcribing
+                ) {
+                    inner.state = VoiceState::Ready;
+                }
                 inner.last_error = Some(message.clone());
                 VoiceError::Unavailable(message)
             }

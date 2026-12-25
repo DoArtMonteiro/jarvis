@@ -194,7 +194,9 @@ impl Helper {
     }
 
     /// Send `message` and wait for the reply that `wanted` accepts. A
-    /// `failed` reply ends the wait with its message.
+    /// `failed` reply ends the wait with its message, except for `discard`
+    /// and `silence`, which the helper always carries out: a non-fatal
+    /// failure then is about something else, such as playback.
     pub async fn request(
         &self,
         message: &CoreToVoice,
@@ -206,7 +208,8 @@ impl Helper {
         let mut replies = self.replies.lock().await;
         while replies.try_recv().is_ok() {}
         self.send(message).await?;
-        Self::wait(&mut replies, timeout, wanted, &self.log).await
+        let can_fail = !matches!(message, CoreToVoice::Discard {} | CoreToVoice::Silence {});
+        Self::wait(&mut replies, timeout, wanted, can_fail, &self.log).await
     }
 
     async fn expect(
@@ -215,13 +218,14 @@ impl Helper {
         wanted: fn(&VoiceToCore) -> bool,
     ) -> Result<VoiceToCore, HelperError> {
         let mut replies = self.replies.lock().await;
-        Self::wait(&mut replies, timeout, wanted, &self.log).await
+        Self::wait(&mut replies, timeout, wanted, true, &self.log).await
     }
 
     async fn wait(
         replies: &mut mpsc::Receiver<VoiceToCore>,
         timeout: Duration,
         wanted: fn(&VoiceToCore) -> bool,
+        can_fail: bool,
         log: &Arc<Mutex<VecDeque<String>>>,
     ) -> Result<VoiceToCore, HelperError> {
         let deadline = tokio::time::Instant::now() + timeout;
@@ -229,13 +233,14 @@ impl Helper {
             match tokio::time::timeout_at(deadline, replies.recv()).await {
                 Err(_) => return Err(HelperError::Timeout),
                 Ok(None) => return Err(HelperError::Gone(recent(log))),
-                Ok(Some(VoiceToCore::Failed { message, .. })) => {
+                Ok(Some(VoiceToCore::Failed { message, fatal })) if can_fail || fatal => {
                     return Err(HelperError::Failed(crate::inference::one_line(
                         &message, 300,
                     )));
                 }
                 Ok(Some(reply)) if wanted(&reply) => return Ok(reply),
-                // A late answer to an operation that gave up waiting.
+                // A late answer to an operation that gave up waiting, or a
+                // failure that is not this one's.
                 Ok(Some(_)) => {}
             }
         }
