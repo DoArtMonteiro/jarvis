@@ -642,7 +642,30 @@ fn cancelling_a_written_reply_stops_it_being_spoken() {
     assert_eq!(voice.status()["state"], "speaking");
 
     voice.call(json!({"type": "chat_cancel", "turn_id": id}));
-    let view = voice.status();
+    let view = voice.settle("speaking");
     assert_eq!(view["state"], "ready", "{view}");
     assert_eq!(voice.commands().last().unwrap(), "silence");
+}
+
+#[test]
+fn cancelling_a_reply_does_not_wait_for_the_speakers() {
+    let voice = Voice::start("tardy", false);
+    let turn = voice.talk("en");
+    let id = turn["turn"]["turn_id"].as_str().unwrap().to_owned();
+    std::thread::sleep(Duration::from_millis(500));
+    let asked = Instant::now();
+    let delta = voice.call(json!({"type": "chat_cancel", "turn_id": id}));
+    // The helper takes 6 s to fall silent; the model must not wait for it.
+    assert!(
+        asked.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        asked.elapsed()
+    );
+    assert_eq!(delta["status"], "cancelled", "{delta}");
+    let view = voice.settle("speaking");
+    assert_eq!(view["state"], "ready", "{view}");
+    assert_eq!(
+        voice.commands(),
+        ["configure", "listen", "transcribe", "silence"]
+    );
 }

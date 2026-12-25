@@ -463,7 +463,7 @@ async fn chat_request(state: &RpcState, request: RpcRequest) -> Result<RpcRespon
         RpcRequest::ChatCancel { turn_id } => {
             // Before the reply is cancelled, so that it is silenced once.
             if let Some(voice) = state.voice.as_ref() {
-                voice.cancel_speech(turn_id).await;
+                voice.cancel_speech(turn_id);
             }
             RpcResponse::ChatDelta(inference.cancel(turn_id).await?)
         }

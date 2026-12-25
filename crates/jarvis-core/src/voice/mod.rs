@@ -399,21 +399,28 @@ impl Voice {
     async fn silence(&self) {
         let speech = self.inner().speech.take();
         if let Some((_, token)) = speech {
-            self.hush(token).await;
+            token.cancel();
+            self.hush().await;
         }
     }
 
     /// Stop speaking the reply of `turn`, if that is the one being spoken. A
-    /// reply already written may still be playing.
-    pub async fn cancel_speech(&self, turn: MessageId) {
-        let speech = self.inner().speech.take_if(|(spoken, _)| *spoken == turn);
-        if let Some((_, token)) = speech {
-            self.hush(token).await;
+    /// reply already written may still be playing. Returns at once: stopping
+    /// the model must not wait for the helper.
+    pub fn cancel_speech(self: &Arc<Self>, turn: MessageId) {
+        {
+            let mut inner = self.inner();
+            let Some((_, token)) = inner.speech.take_if(|(spoken, _)| *spoken == turn) else {
+                return;
+            };
+            token.cancel();
         }
+        let voice = Arc::clone(self);
+        tokio::spawn(async move { voice.hush().await });
     }
 
-    async fn hush(&self, token: CancellationToken) {
-        token.cancel();
+    /// Tell the helper to fall silent, after speech has been cancelled.
+    async fn hush(&self) {
         if let Some(helper) = self.current_helper().await {
             let _ = helper
                 .request(&CoreToVoice::Silence {}, REPLY_TIMEOUT, |m| {
@@ -422,7 +429,8 @@ impl Voice {
                 .await;
         }
         let mut inner = self.inner();
-        if inner.state == VoiceState::Speaking {
+        // Unless a newer reply started while the helper was answering.
+        if inner.speech.is_none() && inner.state == VoiceState::Speaking {
             inner.set(VoiceState::Ready);
         }
     }
@@ -451,18 +459,11 @@ impl Voice {
         };
         let voice = Arc::clone(self);
         tokio::spawn(async move {
-            // It watches the token itself: dropped from outside, it could
-            // leave a frame half written.
-            let outcome = tokio::time::timeout(
-                SPEAK_LIMIT,
-                voice.follow_and_speak(&helper, turn, language, released, &token),
-            )
-            .await
-            .unwrap_or_else(|_| {
-                Err(VoiceError::Unavailable(
-                    "the spoken reply took too long".into(),
-                ))
-            });
+            // It watches the token and the time limit itself: dropped from
+            // outside, it could leave a frame half written.
+            let outcome = voice
+                .follow_and_speak(&helper, turn, language, released, &token)
+                .await;
             // Whatever is still queued must not play on after the reply was
             // given up on, unless a newer reply already replaced it: a late
             // Silence would cut that one off.
@@ -507,6 +508,8 @@ impl Voice {
         let Some(inference) = self.inference.as_ref() else {
             return Ok(false);
         };
+        let deadline = tokio::time::Instant::now() + SPEAK_LIMIT;
+        let too_long = || VoiceError::Unavailable("the spoken reply took too long".into());
         let mut progress = helper.progress();
         let failures_before = progress.borrow_and_update().failures;
         let mut splitter = SentenceSplitter::default();
@@ -517,6 +520,7 @@ impl Voice {
         loop {
             let delta = tokio::select! {
                 () = cancelled.cancelled() => return Ok(false),
+                () = tokio::time::sleep_until(deadline) => return Err(too_long()),
                 delta = inference.poll(turn, cursor, Duration::from_secs(2)) => delta?,
             };
             if delta.status == MessageStatus::Cancelled {
@@ -597,6 +601,7 @@ impl Voice {
             }
             let changed = tokio::select! {
                 () = cancelled.cancelled() => return Ok(false),
+                () = tokio::time::sleep_until(deadline) => return Err(too_long()),
                 changed = tokio::time::timeout(PLAYBACK_STALL, progress.changed()) => changed,
             };
             match changed {

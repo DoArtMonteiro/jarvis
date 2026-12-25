@@ -11,6 +11,7 @@
 //! - `die` exits when asked to transcribe.
 //! - `long` hears a question whose reply the fake model writes slowly.
 //! - `drawl` hears English and never finishes saying what it is given.
+//! - `tardy` hears the same as `long` and takes a while to fall silent.
 //! - `slow` takes a while to load its models.
 //! - `sluggish` takes a while to open the microphone.
 //! - `stray` reports a speaker failure while it opens the microphone.
@@ -112,7 +113,7 @@ fn main() {
                 let text = match scenario.as_str() {
                     "pt" => "Que reuniões tenho amanhã?",
                     "silent" => "",
-                    "long" => "SCENARIO:slow",
+                    "long" | "tardy" => "SCENARIO:slow",
                     "die" => std::process::exit(0),
                     _ => "What meetings do I have tomorrow?",
                 };
@@ -141,7 +142,12 @@ fn main() {
                 std::thread::sleep(Duration::from_millis(20));
                 send(&VoiceToCore::Spoken { seq });
             }
-            CoreToVoice::Silence {} => send(&VoiceToCore::Silenced {}),
+            CoreToVoice::Silence {} => {
+                if scenario == "tardy" {
+                    std::thread::sleep(Duration::from_secs(6));
+                }
+                send(&VoiceToCore::Silenced {});
+            }
         }
     }
 }
