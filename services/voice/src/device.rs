@@ -10,7 +10,7 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -90,7 +90,7 @@ impl Capture {
         let thread = std::thread::Builder::new()
             .name("voice-capture".into())
             .spawn(move || {
-                let stream = match open_input(max_ms) {
+                let stream = match open_input(max_ms, &stop_rx) {
                     Ok((stream, rate, buf)) => {
                         let _ = ready_tx.send(Ok((rate, buf)));
                         stream
@@ -141,7 +141,10 @@ impl Capture {
 /// rest of the pipeline can be exercised without a person speaking. A
 /// default build has no such path.
 #[cfg(feature = "inject")]
-fn open_input(max_ms: u32) -> Result<(InputStream, u32, Arc<Mutex<CaptureBuf>>), String> {
+fn open_input(
+    max_ms: u32,
+    _stop: &Receiver<()>,
+) -> Result<(InputStream, u32, Arc<Mutex<CaptureBuf>>), String> {
     let path = std::env::current_exe()
         .map_err(|e| e.to_string())?
         .with_file_name("inject.wav");
@@ -161,7 +164,10 @@ struct InputStream;
 type InputStream = Stream;
 
 #[cfg(not(feature = "inject"))]
-fn open_input(max_ms: u32) -> Result<(InputStream, u32, Arc<Mutex<CaptureBuf>>), String> {
+fn open_input(
+    max_ms: u32,
+    stop: &Receiver<()>,
+) -> Result<(InputStream, u32, Arc<Mutex<CaptureBuf>>), String> {
     let device = cpal::default_host()
         .default_input_device()
         .ok_or("no microphone found")?;
@@ -184,8 +190,23 @@ fn open_input(max_ms: u32) -> Result<(InputStream, u32, Arc<Mutex<CaptureBuf>>),
         other => return Err(format!("unsupported microphone sample format {other:?}")),
     }
     .map_err(|e| input_error(&e.to_string()))?;
-    stream.play().map_err(|e| input_error(&e.to_string()))?;
+    play_if_wanted(stop, || {
+        stream.play().map_err(|e| input_error(&e.to_string()))
+    })?;
     Ok((stream, rate, buf))
+}
+
+/// Switches on a microphone that has just opened, unless `Capture::start` has
+/// stopped waiting for it (it took longer than `OPEN_TIMEOUT`) and dropped
+/// the other end of `stop`.
+fn play_if_wanted(
+    stop: &Receiver<()>,
+    play: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    match stop.try_recv() {
+        Err(TryRecvError::Empty) => play(),
+        _ => Err("the microphone opened too late".to_owned()),
+    }
 }
 
 fn input_error(detail: &str) -> String {
@@ -488,6 +509,20 @@ mod tests {
         let (mut mono, mut events) = (Vec::new(), Vec::new());
         queue.pull(frames, &mut mono, &mut events);
         (mono, events)
+    }
+
+    #[test]
+    fn a_microphone_that_opens_after_it_was_given_up_on_is_not_switched_on() {
+        let (stop, stop_rx) = mpsc::channel();
+        let mut played = 0;
+        let mut play = || {
+            played += 1;
+            Ok(())
+        };
+        assert!(play_if_wanted(&stop_rx, &mut play).is_ok());
+        drop(stop);
+        assert!(play_if_wanted(&stop_rx, &mut play).is_err());
+        assert_eq!(played, 1);
     }
 
     #[test]
