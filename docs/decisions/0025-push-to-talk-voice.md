@@ -22,7 +22,7 @@ Three things had to be decided: where audio is handled, which engines turn speec
 
 **Language follows the person.** The reply language is, in order: an explicit request in what was said ("answer in English", "responde em português"), the language the Core recognises in the transcript (word lists for English and Portuguese), then the person's language setting, which decides only when an utterance is too short or mixed to tell. The voice follows the reply language and is chosen once per reply from its first sentence, so a borrowed word does not switch voices mid-reply. Donna and Sofia are one assistant with one conversation and one memory, not two.
 
-**Replies are spoken while they are written.** The Core follows the reply as it streams, removes Markdown and code blocks, cuts it into sentences (the first may end at a clause, so the voice starts sooner) and sends each to the helper, which synthesises the next while playing the current one. A person can stop speech at any time (Stop, Escape, or pressing to talk again) and can mute spoken replies; a muted reply is shown, not said. Typed messages get text replies, as before.
+**Replies are spoken while they are written.** The Core follows the reply as it streams, removes Markdown and code blocks, cuts it into sentences (the first may end at a clause, so the voice starts sooner) and sends each to the helper, which synthesises the next while playing the current one. A person can stop speech at any time (Stop, Escape, or pressing to talk again, which also cancels the spoken reply if it is still being written) and can mute spoken replies; a muted reply is shown, not said. Typed messages get text replies, as before.
 
 **Games come first, and nothing is resident when idle.** The helper starts on the first press, not with the Core, and is stopped after 10 minutes unused, which frees its models. While the governor reports a game it is stopped outright and push-to-talk is refused with a clear reason; the next press after the game starts it again.
 
@@ -32,7 +32,7 @@ Three things had to be decided: where audio is handled, which engines turn speec
 
 ## Consequences
 
-- A person can hold a button, speak in English or European Portuguese, and hear an answer from a local model in a local voice, with nothing leaving the machine and nothing recorded.
+- A person can hold a button, speak in English or European Portuguese, and hear an answer from a local model in a local voice, with nothing leaving the machine. Audio is not kept; the transcript stays in the chat history like a typed message.
 - The trusted computing base grows by the helper, sherpa-onnx, ONNX Runtime and cpal. Like the model server, it runs with the user's token and parses model files; it is not isolated like the worker. Its inputs are the configuration, the pinned model files, the microphone and the text the Core sends.
 - Some files are outside the pins: the espeak-ng data and lexicon directories that Kokoro and Piper read for pronunciation, and the helper's own executable and DLLs. A same-user process that can write them could change what is said or how it is heard; that process can already use the RPC interface.
 - While loaded, the helper holds about 2 GB of memory (Whisper turbo, Kokoro and the Piper voice; 1.9 to 2.1 GB measured) and uses no measurable CPU when idle. The first press after a start or an idle unload waits about 3 seconds while the models load.

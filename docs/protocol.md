@@ -369,10 +369,12 @@ Only present when `[voice]` is configured; otherwise every operation here is ref
 | `type` | Fields | Reply |
 | --- | --- | --- |
 | `voice_status` | | `voice` |
-| `voice_listen` | | `voice`. Opens the microphone (starting the voice helper first if needed) and silences any reply being spoken |
+| `voice_listen` | | `voice`. Opens the microphone (starting the voice helper first if needed) and silences any reply being spoken. If `voice_stop` or `voice_submit` arrives before the microphone is opened, it stays closed and the reply's `state` is not `listening` |
 | `voice_submit` | `conversation_id` (nullable), `language` | `voice_turn`. Closes the microphone, transcribes, and sends the transcript like `chat_send`; the reply is spoken as it is written unless muted. The reply language is an explicit request in what was said, else the language heard, else `language` |
 | `voice_stop` | | `voice`. Closes the microphone without sending, and stops speaking |
 | `voice_set_muted` | `muted` | `voice` |
+
+`chat_cancel` on a reply that is being spoken also stops the speech.
 
 A `voice` reply carries `state` (`disabled`, `off`, `loading`, `ready`, `listening`, `transcribing`, `speaking`, `paused_for_game`, `failed`), `muted`, the default `input` and `output` device names (shortened, for display), the helper's `load_ms`, `last_error` and `last_turn` (`audio_ms`, `stt_ms`, `heard`, `first_audio_ms` from release to the first sample played, and the `profile`, `donna` or `sofia`, that spoke). A `voice_turn` reply carries the `transcript`, the language `heard` (`en`, `pt_pt`, `other`, `unknown`) and `turn`, the `chat_turn` it started, or null when nothing was heard and nothing was sent; the reply is then read with `chat_poll` like any other.
 
