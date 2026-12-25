@@ -374,7 +374,7 @@ Only present when `[voice]` is configured; otherwise every operation here is ref
 | `voice_stop` | `press` (nullable) | `voice`. Closes the microphone without sending, and stops speaking. `press` is the press being abandoned, or `null` for a stop that ends whatever is pending |
 | `voice_set_muted` | `muted` | `voice` |
 
-A `voice_listen` while another press holds the microphone closes it, discarding what it heard, before opening it again. `press` names one press of the talk control: a hyphenated UUID that the client chooses, new for each press, and repeats when it releases or abandons it. Requests on different connections may be served out of order, so the Core remembers the last 32 released presses.
+A `voice_listen` whose press has not ended closes a microphone that another press still holds, discarding what it heard, and opens it again only if its own press is still held. `press` names one press of the talk control: a hyphenated UUID that the client chooses, new for each press, and repeats when it releases or abandons it. Requests on different connections may be served out of order, so the Core remembers the last 32 released presses.
 
 A release or stop keeps the microphone closed if it is served before the Core asks the helper to open it: `voice_submit` or `voice_stop` with the same `press`, even one served before its `voice_listen`, or a `voice_stop` with a `null` `press` while that `voice_listen` is waiting. One served while the device is opening takes effect as soon as it has opened (the helper waits at most 10 s for it): the microphone is open for that time, then `voice_stop` discards what was captured and `voice_submit` transcribes and sends it.
 
