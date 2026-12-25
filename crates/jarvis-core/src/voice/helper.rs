@@ -21,7 +21,6 @@ use jarvis_protocol::{
 };
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, watch};
-use tokio_util::sync::CancellationToken;
 
 use crate::framing::{Frame, FrameReader};
 
@@ -170,25 +169,26 @@ impl Helper {
 
     /// Send one frame and do not wait for an answer.
     pub async fn send(&self, message: &CoreToVoice) -> Result<(), HelperError> {
-        self.send_unless(message, None).await
+        self.send_unless(message, || false).await.map(drop)
     }
 
-    /// Like `send`, but nothing is written if `cancelled` by the time the
-    /// channel is free. The check is made with the channel held, and speech is
-    /// cancelled before `silence` is sent: a text is either written before
-    /// `silence`, which drops it, or not at all.
+    /// Like `send`, but nothing is written if `withdrawn` says so once the
+    /// channel is free; returns whether the frame was written. The check is
+    /// made with the channel held. Speech is cancelled before `silence` is
+    /// sent, so a text is either written before `silence`, which drops it, or
+    /// not at all.
     pub async fn send_unless(
         &self,
         message: &CoreToVoice,
-        cancelled: Option<&CancellationToken>,
-    ) -> Result<(), HelperError> {
+        withdrawn: impl Fn() -> bool,
+    ) -> Result<bool, HelperError> {
         let mut bytes = encode_core_to_voice(message)
             .map_err(|error| HelperError::Failed(format!("cannot encode a frame: {error}")))?;
         if bytes.len() > MAX_VOICE_FRAME_BYTES {
             return Err(HelperError::Failed("a voice frame is too large".into()));
         }
         bytes.push(b'\n');
-        let written = write_frame(&self.writer, &bytes, cancelled).await;
+        let written = write_frame(&self.writer, &bytes, withdrawn).await;
         if matches!(written, Err(HelperError::Timeout)) {
             // The frame may be half written: the next one would run into it,
             // so this helper can no longer be talked to.
@@ -207,13 +207,32 @@ impl Helper {
         timeout: Duration,
         wanted: fn(&VoiceToCore) -> bool,
     ) -> Result<VoiceToCore, HelperError> {
+        self.request_unless(message, timeout, wanted, || false)
+            .await?
+            .ok_or_else(|| HelperError::Failed("nothing was sent".into()))
+    }
+
+    /// Like `request`, but `message` is not written if `withdrawn` says so
+    /// once the channel is free, however long that took. No reply is then
+    /// waited for, and there is none to return.
+    pub async fn request_unless(
+        &self,
+        message: &CoreToVoice,
+        timeout: Duration,
+        wanted: fn(&VoiceToCore) -> bool,
+        withdrawn: impl Fn() -> bool,
+    ) -> Result<Option<VoiceToCore>, HelperError> {
         // Hold the reply queue across the send, so that two operations
         // cannot take each other's answers.
         let mut replies = self.replies.lock().await;
         while replies.try_recv().is_ok() {}
-        self.send(message).await?;
+        if !self.send_unless(message, withdrawn).await? {
+            return Ok(None);
+        }
         let can_fail = !matches!(message, CoreToVoice::Discard {} | CoreToVoice::Silence {});
-        Self::wait(&mut replies, timeout, wanted, can_fail, &self.log).await
+        Self::wait(&mut replies, timeout, wanted, can_fail, &self.log)
+            .await
+            .map(Some)
     }
 
     async fn expect(
@@ -272,18 +291,18 @@ impl Drop for Helper {
 async fn write_frame(
     writer: &tokio::sync::Mutex<Writer>,
     bytes: &[u8],
-    cancelled: Option<&CancellationToken>,
-) -> Result<(), HelperError> {
+    withdrawn: impl Fn() -> bool,
+) -> Result<bool, HelperError> {
     let mut writer = writer.lock().await;
-    if cancelled.is_some_and(CancellationToken::is_cancelled) {
-        return Ok(());
+    if withdrawn() {
+        return Ok(false);
     }
     let write = async {
         writer.write_all(bytes).await?;
         writer.flush().await
     };
     match tokio::time::timeout(Duration::from_secs(5), write).await {
-        Ok(Ok(())) => Ok(()),
+        Ok(Ok(())) => Ok(true),
         Ok(Err(error)) => Err(HelperError::Gone(error.to_string())),
         Err(_) => Err(HelperError::Timeout),
     }
@@ -408,6 +427,8 @@ async fn drain(stream: impl AsyncRead + Unpin, log: Arc<Mutex<VecDeque<String>>>
 
 #[cfg(test)]
 mod tests {
+    use tokio_util::sync::CancellationToken;
+
     use super::*;
 
     #[tokio::test]
@@ -417,7 +438,7 @@ mod tests {
         let cancelled = CancellationToken::new();
         let held = writer.lock().await;
         {
-            let speak = write_frame(&writer, b"speak\n", Some(&cancelled));
+            let speak = write_frame(&writer, b"speak\n", || cancelled.is_cancelled());
             tokio::pin!(speak);
             // Let it queue for the channel, then cancel while it waits.
             tokio::select! {
@@ -427,9 +448,9 @@ mod tests {
             }
             cancelled.cancel();
             drop(held);
-            speak.await.unwrap();
+            assert!(!speak.await.unwrap());
         }
-        write_frame(&writer, b"silence\n", None).await.unwrap();
+        assert!(write_frame(&writer, b"silence\n", || false).await.unwrap());
         drop(writer);
         let mut written = String::new();
         theirs.read_to_string(&mut written).await.unwrap();

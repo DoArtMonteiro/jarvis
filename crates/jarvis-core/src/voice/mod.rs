@@ -84,6 +84,8 @@ struct Inner {
     starting: Option<Arc<Helper>>,
     /// Counts microphone openings, so a late close does not end a newer one.
     listen_epoch: u64,
+    /// The press that opened the microphone last: only its release sends.
+    capture: Option<PressId>,
     /// Counts stops that name no press, so one that arrives before the
     /// microphone is opened keeps it closed.
     stops: u64,
@@ -108,10 +110,19 @@ impl Inner {
             self.stops += 1;
             return;
         };
+        // A release and a submit may both name the same press.
+        if self.released.contains(&press) {
+            return;
+        }
         if self.released.len() == RELEASED_PRESSES {
             self.released.pop_front();
         }
         self.released.push_back(press);
+    }
+
+    /// Whether `press` was ended, by name or by a stop made after `stops`.
+    fn ended(&self, press: PressId, stops: u64) -> bool {
+        self.stops != stops || self.released.contains(&press)
     }
 }
 
@@ -163,6 +174,7 @@ impl Voice {
                 helper_pid: None,
                 starting: None,
                 listen_epoch: 0,
+                capture: None,
                 stops: 0,
                 released: VecDeque::new(),
             }),
@@ -229,11 +241,12 @@ impl Voice {
             if inner.game {
                 return Err(VoiceError::Paused);
             }
-            (inner.stops == stops && !inner.released.contains(&press)).then(|| {
+            (!inner.ended(press, stops)).then(|| {
                 // From here the microphone may be open.
                 inner.set(VoiceState::Listening);
                 inner.last_error = None;
                 inner.last_used = Instant::now();
+                inner.capture = Some(press);
                 inner.listen_epoch += 1;
                 inner.listen_epoch
             })
@@ -242,13 +255,26 @@ impl Voice {
             return Ok(self.status());
         };
         self.close_after_limit(epoch);
-        if let Err(error) = helper
-            .request(&CoreToVoice::Listen { max_ms }, REPLY_TIMEOUT, |m| {
-                matches!(m, VoiceToCore::Listening {})
-            })
-            .await
-        {
-            return Err(self.helper_failed(&helper, error).await);
+        // The channel may be busy for as long as the helper takes to fall
+        // silent, so whether the press has ended is asked again once it is free.
+        let asked = helper
+            .request_unless(
+                &CoreToVoice::Listen { max_ms },
+                REPLY_TIMEOUT,
+                |m| matches!(m, VoiceToCore::Listening {}),
+                || self.inner().ended(press, stops),
+            )
+            .await;
+        match asked {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                let mut inner = self.inner();
+                // A game that started meanwhile has its own state.
+                if inner.state == VoiceState::Listening {
+                    inner.set(VoiceState::Ready);
+                }
+            }
+            Err(error) => return Err(self.helper_failed(&helper, error).await),
         }
         Ok(self.status())
     }
@@ -290,7 +316,20 @@ impl Voice {
     ) -> Result<VoiceTurn, VoiceError> {
         self.inner().release(Some(press));
         let _talk = self.talk.lock().await;
-        if self.inner().state != VoiceState::Listening {
+        let (open, its_own) = {
+            let inner = self.inner();
+            (
+                inner.state == VoiceState::Listening,
+                inner.capture == Some(press),
+            )
+        };
+        if !open {
+            return Err(VoiceError::NotListening);
+        }
+        if !its_own {
+            // Another press opened it: its audio is not this release's to send.
+            self.close_microphone().await?;
+            self.set_state(VoiceState::Ready);
             return Err(VoiceError::NotListening);
         }
         let released = Instant::now();
@@ -558,7 +597,7 @@ impl Voice {
                     text,
                 };
                 helper
-                    .send_unless(&speak, Some(cancelled))
+                    .send_unless(&speak, || cancelled.is_cancelled())
                     .await
                     .map_err(|e| VoiceError::Unavailable(e.to_string()))?;
                 last_seq = Some(seq);

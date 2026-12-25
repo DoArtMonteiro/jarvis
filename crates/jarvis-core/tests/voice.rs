@@ -669,3 +669,58 @@ fn cancelling_a_reply_does_not_wait_for_the_speakers() {
         ["configure", "listen", "transcribe", "silence"]
     );
 }
+
+#[test]
+fn a_release_while_the_helper_is_busy_keeps_the_microphone_closed() {
+    let voice = Voice::start("tardy", false);
+    let turn = voice.talk("en");
+    let id = turn["turn"]["turn_id"].as_str().unwrap().to_owned();
+    std::thread::sleep(Duration::from_millis(500));
+    voice.call(json!({"type": "chat_cancel", "turn_id": id}));
+    // The helper takes 6 s to fall silent, and the next request waits for it.
+    let deadline = Instant::now() + WAIT;
+    while !voice.commands().iter().any(|c| c == "silence") {
+        assert!(Instant::now() < deadline, "never silenced: {}", voice.log());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let held = press();
+    std::thread::scope(|scope| {
+        let pressed = scope.spawn(|| voice.call(listen(held)));
+        voice.reach("listening");
+        voice.call(json!({"type": "voice_stop", "press": held}));
+        let view = pressed.join().unwrap();
+        assert_eq!(view["state"], "ready", "{view}");
+    });
+    assert_eq!(
+        voice.commands(),
+        ["configure", "listen", "transcribe", "silence"]
+    );
+}
+
+#[test]
+fn a_release_of_another_press_closes_the_microphone_and_sends_nothing() {
+    let voice = Voice::start("en", false);
+    assert_eq!(voice.call(listen(press()))["state"], "listening");
+    let other = voice.call(submit(press(), "en"));
+    assert_eq!(other["code"], "conflict", "{other}");
+    assert_eq!(voice.commands(), ["configure", "listen", "discard"]);
+    assert_eq!(voice.status()["state"], "ready");
+    let none = voice.call(json!({"type": "list_conversations", "query": null, "limit": 10}));
+    assert_eq!(none["conversations"].as_array().unwrap().len(), 0);
+    // The next press and its release work as usual.
+    assert!(voice.talk("en")["turn"].is_object());
+}
+
+#[test]
+fn a_press_released_twice_takes_one_place_in_the_memory_of_releases() {
+    let voice = Voice::start("en", false);
+    let first = press();
+    voice.call(json!({"type": "voice_stop", "press": first}));
+    let second = press();
+    // As many releases as the Core remembers, all of one other press.
+    for _ in 0..32 {
+        voice.call(json!({"type": "voice_stop", "press": second}));
+    }
+    let late = voice.call(listen(first));
+    assert_eq!(late["state"], "off", "{late}");
+}

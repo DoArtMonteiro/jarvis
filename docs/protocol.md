@@ -384,7 +384,7 @@ A `voice` reply carries `state` (`disabled`, `off`, `loading`, `ready`, `listeni
 
 `listening` covers the time from when the Core asks for the microphone until it is confirmed closed, with one exception. `transcribing` begins when the Core asks for the transcript, which is the request that closes the microphone: the closure is confirmed by the transcript, not by the state. A helper that does not answer within 60 s is stopped.
 
-Errors: `conflict` for `voice_submit` when the microphone is not open; `unavailable` while a game runs, when the helper cannot start or the microphone cannot be opened (the message says why); the `chat_send` errors for the message itself.
+Errors: `conflict` for `voice_submit` when the microphone is not open, or was opened by another `press` (it is then closed and nothing is sent); `unavailable` while a game runs, when the helper cannot start or the microphone cannot be opened (the message says why); the `chat_send` errors for the message itself.
 
 ### Voice helper protocol, version 1
 
