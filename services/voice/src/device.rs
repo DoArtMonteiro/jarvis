@@ -198,7 +198,9 @@ fn open_input(
 
 /// Switches on a microphone that has just opened, unless `Capture::start` has
 /// stopped waiting for it (it took longer than `OPEN_TIMEOUT`) and dropped
-/// the other end of `stop`.
+/// the other end of `stop`. The check and `play` are not one step: if the wait
+/// ends between them the stream does start, and the capture thread, finding
+/// `stop` dropped, closes it straight away. Its audio is never read.
 fn play_if_wanted(
     stop: &Receiver<()>,
     play: impl FnOnce() -> Result<(), String>,
