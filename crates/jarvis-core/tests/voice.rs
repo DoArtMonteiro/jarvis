@@ -83,6 +83,9 @@ fn model(dir: &Path, engine: SpeechEngine, file: Option<&str>, lang: Option<&str
     pin_digest(&model).unwrap()
 }
 
+/// The scenario of a Core whose configuration has no `[voice]` section.
+const UNCONFIGURED: &str = "unconfigured";
+
 struct Voice {
     dir: tempfile::TempDir,
     endpoint: Endpoint,
@@ -187,7 +190,10 @@ sha256 = {sofia_pin:?}
             gguf_sha = text_sha256("not a model").as_str(),
             helper = example("fake_voice_helper"),
         );
-        if !portuguese {
+        if scenario == UNCONFIGURED {
+            let at = text.find("[voice]").unwrap();
+            text.truncate(at);
+        } else if !portuguese {
             let at = text.find("[voice.sofia]").unwrap();
             text.truncate(at);
         }
@@ -398,6 +404,27 @@ fn nothing_heard_sends_nothing_and_a_release_without_a_press_is_refused() {
     assert!(turn["turn"].is_null(), "{turn}");
     let none = voice.call(json!({"type": "list_conversations", "query": null, "limit": 10}));
     assert_eq!(none["conversations"].as_array().unwrap().len(), 0);
+}
+
+/// Voice is opt-in (ADR 0025): without `[voice]` every operation is refused
+/// and the helper never runs.
+#[test]
+fn without_configuration_every_voice_request_is_refused() {
+    let voice = Voice::start(UNCONFIGURED, false);
+    let press = press();
+    for request in [
+        json!({"type": "voice_status"}),
+        listen(press),
+        submit(press, "en"),
+        stop(),
+        json!({"type": "voice_set_muted", "muted": true}),
+    ] {
+        let refused = voice.call(request);
+        assert_eq!(refused["type"], "error", "{refused}");
+        assert_eq!(refused["code"], "unavailable", "{refused}");
+        assert_eq!(refused["message"], "voice is not configured", "{refused}");
+    }
+    assert!(voice.commands().is_empty());
 }
 
 #[test]

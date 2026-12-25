@@ -43,6 +43,6 @@ Three things had to be decided: where audio is handled, which engines turn speec
 
 ## Turning it off and reversing the decision
 
-- **Off by default.** Without a `[voice]` section the Core creates no voice broker and never starts the helper. It refuses every `voice_*` request with `unavailable` ("voice is not configured"), and Donna hides the talk control and shows voice as not set up. `config/donna.example.toml` includes a `[voice]` section with placeholder paths: delete it when copying the example without voice.
+- **Off by default.** Without a `[voice]` section the Core creates no voice broker and never starts the helper. It refuses every `voice_*` request with `unavailable` ("voice is not configured"), and Donna hides the talk control and shows voice as not set up. In `config/donna.example.toml` the `[voice]` section is commented out.
 - **Turning it off again.** Remove `[voice]` and its `[voice.*]` tables and restart the Core. Muting only silences spoken replies.
 - **Reversing it.** Turn voice off first, because a Core without this feature rejects a configuration that still has `[voice]`. Then revert the merge that added it, and replace the Core and Donna together: the revert returns the RPC interface from version 5 to version 4. There is no database migration to undo; spoken messages already in the chat history stay as ordinary messages.
