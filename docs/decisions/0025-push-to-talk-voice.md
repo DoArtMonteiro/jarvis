@@ -1,6 +1,6 @@
 # 0025. Push-to-talk voice through a Core-supervised helper
 
-**Status:** Proposed. Amends ADR 0006 (voice is no longer wholly deferred: push-to-talk is in scope; a wake word and an always-on microphone stay out) and ADR 0021 (a spoken message is a chat message). Leaves ADRs 0016 and 0021 otherwise in force.
+**Status:** Accepted provisionally, as an optional feature that does nothing until a person configures `[voice]`. Full acceptance waits for the real-microphone checks in [section 13 of the Windows validation notes](../windows-validation.md), which have not been done. Amends ADR 0006 (voice is no longer wholly deferred: push-to-talk is in scope; a wake word and an always-on microphone stay out) and ADR 0021 (a spoken message is a chat message). Leaves ADRs 0016 and 0021 otherwise in force.
 
 ## Context
 
@@ -38,5 +38,11 @@ Three things had to be decided: where audio is handled, which engines turn speec
 - While loaded, the helper holds about 2 GB of memory (Whisper turbo, Kokoro and the Piper voice; 1.9 to 2.1 GB measured) and uses no measurable CPU when idle. The first press after a start or an idle unload waits about 3 seconds while the models load.
 - The language check and the request phrases are word lists for two languages. A mixed or very short utterance can be misjudged, and the person's setting then decides.
 - Voice quality, accent and pronunciation are the engines'. Sofia's voice is native European Portuguese but light (a Piper VITS model trained on a synthetic dataset) and licensed CC BY-NC-SA, non-commercial: fine for a personal assistant, not for redistribution in a commercial product. A more natural European Portuguese voice (the Chatterbox Multilingual pt-PT fine-tune, a PyTorch model with no ONNX export and a CUDA reference path) has not been benchmarked on this AMD hardware and would need its own runtime decision.
-- CI cannot open a microphone or play audio. The helper's pure parts and the Core's protocol, configuration and text handling are unit-tested; capture, playback, governor stopping and the spoken turn are validated on Windows hardware (`docs/windows-validation.md`, section 13).
+- CI cannot open a microphone or play audio. The helper's pure parts and the Core's protocol, configuration and text handling are unit-tested; capture, playback, governor stopping and the spoken turn need manual checks on Windows hardware (`docs/windows-validation.md`, section 13). The real-microphone checks there have not been done.
 - A test-only build of the helper (`--features inject`) reads the capture from a WAV file beside the executable instead of the microphone, so the pipeline can be exercised without a person speaking. A default build has no such path.
+
+## Turning it off and reversing the decision
+
+- **Off by default.** Without a `[voice]` section the Core creates no voice broker and never starts the helper. It refuses every `voice_*` request with `unavailable` ("voice is not configured"), and Donna hides the talk control and shows voice as not set up. `config/donna.example.toml` includes a `[voice]` section with placeholder paths: delete it when copying the example without voice.
+- **Turning it off again.** Remove `[voice]` and its `[voice.*]` tables and restart the Core. Muting only silences spoken replies.
+- **Reversing it.** Turn voice off first, because a Core without this feature rejects a configuration that still has `[voice]`. Then revert the merge that added it, and replace the Core and Donna together: the revert returns the RPC interface from version 5 to version 4. There is no database migration to undo; spoken messages already in the chat history stay as ordinary messages.
