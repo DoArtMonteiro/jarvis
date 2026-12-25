@@ -210,6 +210,36 @@ describe("Escape", () => {
     await escape();
     expect(api.voiceStop).not.toHaveBeenCalled();
   });
+
+  it("stops while the spoken question is transcribed, so its reply is not spoken", async () => {
+    let answered: (turn: VoiceTurn) => void = () => {};
+    api.voiceSubmit.mockImplementation(() => new Promise((resolve) => (answered = resolve)));
+    await press();
+    clock += 1000;
+    const released = store.endTalk();
+    await flush();
+    poll(view("transcribing"));
+    await escape();
+    // The stop follows the submit, which is what starts the speech.
+    answered(turn("t1"));
+    await released;
+    await flush();
+    expect(api.voiceStop.mock.calls).toEqual([[null]]);
+  });
+
+  it("stops while the reply to a spoken question is still being written", async () => {
+    await press();
+    await release();
+    poll(view("ready"));
+    await escape();
+    expect(api.voiceStop.mock.calls).toEqual([[null]]);
+  });
+
+  it("asks nothing of the voice while a typed reply is written", async () => {
+    store.setState({ streaming: { turnId: "typed", text: "" } });
+    await escape();
+    expect(api.voiceStop).not.toHaveBeenCalled();
+  });
 });
 
 describe("holding past the capture limit", () => {

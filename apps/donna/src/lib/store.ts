@@ -732,9 +732,14 @@ export function cancelListening(): boolean {
   return false;
 }
 
-/** Silence the reply being spoken, if one is. */
+/**
+ * Silence the answer to a spoken question, whether it is being said or is
+ * still on its way: transcribed, or written ahead of the speech.
+ */
 export function stopSpeaking(): void {
-  if (state.voice?.state === "speaking") void stopVoice();
+  const voice = state.voice?.state;
+  const spokenReply = state.streaming !== null && state.streaming.turnId === spokenTurn;
+  if (voice === "speaking" || voice === "transcribing" || spokenReply) void stopVoice();
 }
 
 /** Discard the capture and silence any reply. `press` is the one being ended, if any. */
