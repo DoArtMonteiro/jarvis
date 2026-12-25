@@ -192,12 +192,14 @@ sha256 = {sofia_pin:?}
             text.truncate(at);
         }
         if let Some(game) = game {
+            // A reading slower than `poll_ms` counts as failed and holds voice
+            // as a game does, so allow one far longer than a busy machine needs.
             text.push_str(&format!(
                 "
 [governor]
 enabled = true
 processes = [{game:?}]
-poll_ms = 250
+poll_ms = 2000
 resume_delay_ms = 0
 "
             ));
@@ -474,10 +476,16 @@ fn without_a_portuguese_voice_portuguese_replies_are_shown_not_spoken() {
 #[test]
 fn a_game_stops_the_helper_and_voice_returns_after_it() {
     // A copy of the fake helper, renamed, plays the game: it waits on its
-    // standard input until it is killed.
-    let name = format!("voicegame{}", std::env::consts::EXE_SUFFIX);
+    // standard input until it is killed. The process list is the whole
+    // system's, so the name is this run's own (Linux compares 15 bytes).
+    let name = format!(
+        "vgame{}{}",
+        std::process::id(),
+        std::env::consts::EXE_SUFFIX
+    );
     let voice = Voice::start_with("en", false, true, Some(&name));
-    assert_eq!(voice.call(listen(press()))["state"], "listening");
+    let first = voice.call(listen(press()));
+    assert_eq!(first["state"], "listening", "{first}");
     voice.call(stop());
 
     let game_exe = voice.dir.path().join(&name);
