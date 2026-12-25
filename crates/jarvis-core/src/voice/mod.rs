@@ -234,6 +234,12 @@ impl Voice {
             return Err(VoiceError::Paused);
         }
         self.silence().await;
+        // A press that was never let go still holds the microphone. Close it
+        // first, so that skipping this one cannot report it closed while open.
+        if self.inner().state == VoiceState::Listening {
+            self.close_microphone().await?;
+            self.set_state(VoiceState::Ready);
+        }
         let helper = self.ensure_helper().await?;
         let max_ms = u32::try_from(self.config.max_listen.as_millis()).unwrap_or(u32::MAX);
         let epoch = {

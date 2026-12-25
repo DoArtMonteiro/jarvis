@@ -720,6 +720,19 @@ fn a_release_of_another_press_closes_the_microphone_and_sends_nothing() {
 }
 
 #[test]
+fn a_press_while_another_holds_the_microphone_closes_it_first() {
+    let voice = Voice::start("en", false);
+    let (first, second) = (press(), press());
+    assert_eq!(voice.call(listen(first))["state"], "listening");
+    assert_eq!(voice.call(listen(second))["state"], "listening");
+    assert_eq!(
+        voice.commands(),
+        ["configure", "listen", "discard", "listen"]
+    );
+    assert!(voice.call(submit(second, "en"))["turn"].is_object());
+}
+
+#[test]
 fn a_press_released_twice_takes_one_place_in_the_memory_of_releases() {
     let voice = Voice::start("en", false);
     let first = press();

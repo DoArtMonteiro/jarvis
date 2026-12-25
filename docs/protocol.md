@@ -374,7 +374,7 @@ Only present when `[voice]` is configured; otherwise every operation here is ref
 | `voice_stop` | `press` (nullable) | `voice`. Closes the microphone without sending, and stops speaking. `press` is the press being abandoned, or `null` for a stop that ends whatever is pending |
 | `voice_set_muted` | `muted` | `voice` |
 
-`press` names one press of the talk control: a hyphenated UUID that the client chooses, new for each press, and repeats when it releases or abandons it. Requests on different connections may be served out of order, so the Core remembers the last 32 released presses.
+A `voice_listen` while another press holds the microphone closes it, discarding what it heard, before opening it again. `press` names one press of the talk control: a hyphenated UUID that the client chooses, new for each press, and repeats when it releases or abandons it. Requests on different connections may be served out of order, so the Core remembers the last 32 released presses.
 
 A release or stop keeps the microphone closed if it is served before the Core asks the helper to open it: `voice_submit` or `voice_stop` with the same `press`, even one served before its `voice_listen`, or a `voice_stop` with a `null` `press` while that `voice_listen` is waiting. One served while the device is opening takes effect as soon as it has opened (the helper waits at most 10 s for it): the microphone is open for that time, then `voice_stop` discards what was captured and `voice_submit` transcribes and sends it.
 
@@ -382,7 +382,7 @@ A release or stop keeps the microphone closed if it is served before the Core as
 
 A `voice` reply carries `state` (`disabled`, `off`, `loading`, `ready`, `listening`, `transcribing`, `speaking`, `paused_for_game`, `failed`), `muted`, the default `input` and `output` device names (shortened, for display), the helper's `load_ms`, `last_error` and `last_turn` (`audio_ms`, `stt_ms`, `heard`, `first_audio_ms` from release to the first sample played, and the `profile`, `donna` or `sofia`, that spoke). A `voice_turn` reply carries the `transcript`, the language `heard` (`en`, `pt_pt`, `other`, `unknown`) and `turn`, the `chat_turn` it started, or null when nothing was heard and nothing was sent; the reply is then read with `chat_poll` like any other.
 
-`listening` covers the time from when the Core asks for the microphone until it is confirmed closed, with one exception. `transcribing` begins when the Core asks for the transcript, which is the request that closes the microphone: the closure is confirmed by the transcript, not by the state. A helper that does not answer within 60 s is stopped.
+`listening` begins just before the Core asks for the microphone, which may first wait for the helper to fall silent, and lasts until the microphone is confirmed closed or the request is dropped because its press has ended, with one exception. `transcribing` begins when the Core asks for the transcript, which is the request that closes the microphone: the closure is confirmed by the transcript, not by the state. A helper that does not answer within 60 s is stopped.
 
 Errors: `conflict` for `voice_submit` when the microphone is not open, or was opened by another `press` (it is then closed and nothing is sent); `unavailable` while a game runs, when the helper cannot start or the microphone cannot be opened (the message says why); the `chat_send` errors for the message itself.
 

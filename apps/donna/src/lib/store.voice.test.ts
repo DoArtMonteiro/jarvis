@@ -227,6 +227,22 @@ describe("Escape", () => {
     expect(api.voiceStop.mock.calls).toEqual([[null]]);
   });
 
+  it("stops while the message of a spoken question is being sent", async () => {
+    let answered: (turn: VoiceTurn) => void = () => {};
+    api.voiceSubmit.mockImplementation(() => new Promise((resolve) => (answered = resolve)));
+    await press();
+    clock += 1000;
+    const released = store.endTalk();
+    await flush();
+    poll(view("ready"));
+    await escape();
+    // The stop follows the submit, which is what starts the speech.
+    answered(turn("t1"));
+    await released;
+    await flush();
+    expect(api.voiceStop.mock.calls).toEqual([[null]]);
+  });
+
   it("stops while the reply to a spoken question is still being written", async () => {
     await press();
     await release();

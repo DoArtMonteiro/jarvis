@@ -608,6 +608,8 @@ interface Hold {
 let hold: Hold | null = null;
 /** The reply the last spoken question started. */
 let spokenTurn: string | null = null;
+/** A spoken question is with the Core, which has not said yet what it started. */
+let submitting = false;
 
 /** Every talk call goes through here: each RPC starts after the previous one resolved. */
 const talkOps = createSerial();
@@ -739,7 +741,7 @@ export function cancelListening(): boolean {
 export function stopSpeaking(): void {
   const voice = state.voice?.state;
   const spokenReply = state.streaming !== null && state.streaming.turnId === spokenTurn;
-  if (voice === "speaking" || voice === "transcribing" || spokenReply) void stopVoice();
+  if (voice === "speaking" || voice === "transcribing" || submitting || spokenReply) void stopVoice();
 }
 
 /** Discard the capture and silence any reply. `press` is the one being ended, if any. */
@@ -761,7 +763,10 @@ async function submitVoice(press: string): Promise<void> {
   turnEpoch += 1;
   setState({ sending: true });
   try {
-    const result = await api.voiceSubmit(press, conversationId, chatLanguage());
+    submitting = true;
+    const result = await api.voiceSubmit(press, conversationId, chatLanguage()).finally(() => {
+      submitting = false;
+    });
     const turn = result.turn;
     if (!turn) {
       setState({ sending: false });
