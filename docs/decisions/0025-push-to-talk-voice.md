@@ -10,7 +10,7 @@ Three things had to be decided: where audio is handled, which engines turn speec
 
 ## Decision
 
-**Push-to-talk only.** The microphone opens when a person presses and holds a button (or holds Ctrl+Space in the app), and closes when they release it, cancel with Escape, or after at most 30 seconds. There is no wake word and no listening in the background. A press shorter than 250 ms is treated as a tap and sends nothing.
+**Push-to-talk only.** The microphone opens when a person presses and holds a button (or holds Ctrl+Space in the app), and closes when they release it or cancel with Escape. At most 30 seconds of audio are kept, and the Core closes a microphone still open after about 32 seconds. There is no wake word and no listening in the background. A press shorter than 250 ms is treated as a tap and sends nothing.
 
 **A separate helper owns the audio.** `jarvis-voice` (`services/voice`) is started by the Core as a trusted helper, exactly like the model server (ADR 0021): from an absolute configured path, never through a shell, with a cleared environment (only `SYSTEMROOT`, `WINDIR`, `SYSTEMDRIVE`, `TEMP` and `TMP`; Windows audio needs `SYSTEMROOT`), no child processes, a 4 GiB commit limit and a kill-on-close job. It talks to the Core over its stdio only, one JSON frame per line, version key `voice`, frames of at most 16 KiB, decoded strictly on both sides (`jarvis_protocol::voice`). The Core refuses RPC connections from the helper's process, as it does the worker's and the model server's. Neither the worker nor any client handles audio; the app has no microphone access (its content security policy is unchanged).
 
