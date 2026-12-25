@@ -11,6 +11,7 @@ import {
   setState,
   start,
   stopGenerating,
+  stopSpeaking,
   t,
   stopVoiceOnUnload,
   talkSource,
@@ -26,7 +27,7 @@ import { VoiceAnnouncer } from "./Voice";
 import { Work } from "./screens/Work";
 import { GlobalBand, PresenceAnnouncer, Rail, StatusStrip } from "./Shell";
 
-function onKey(event: KeyboardEvent): void {
+export function onKey(event: KeyboardEvent): void {
   const ctrl = event.ctrlKey || event.metaKey;
   const key = event.key.toLowerCase();
   if (ctrl && !event.altKey && event.code === "Space") {
@@ -63,6 +64,8 @@ function onKey(event: KeyboardEvent): void {
       setState({ historyOpen: false });
       return;
     }
+    // Speech is heard on every screen.
+    stopSpeaking();
     // Escape stops a reply only where the reply is on screen.
     if (current.view === "chat" && (document.activeElement as HTMLElement | null)?.id !== "search") {
       void stopGenerating();

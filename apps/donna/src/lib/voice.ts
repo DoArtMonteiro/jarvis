@@ -30,6 +30,23 @@ export function createSerial() {
   };
 }
 
+/**
+ * Whether work in flight keeps a press from being accepted. A reply being
+ * spoken does not, even while it is still being written: pressing interrupts it.
+ */
+export function talkBlocked(work: {
+  sending: boolean;
+  /** The reply being written, if any. */
+  streamingTurn: string | null;
+  /** The reply the last spoken question started. */
+  spokenTurn: string | null;
+  voice: VoiceView["state"] | undefined;
+}): boolean {
+  if (work.sending) return true;
+  if (work.streamingTurn === null) return false;
+  return !(work.voice === "speaking" && work.streamingTurn === work.spokenTurn);
+}
+
 export type VoiceKind =
   | "hidden"
   | "idle"

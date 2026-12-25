@@ -19,7 +19,7 @@ import type {
   StreamErrorEvent,
   VoiceView,
 } from "./types";
-import { createSerial, isShortPress } from "./voice";
+import { createSerial, isShortPress, talkBlocked } from "./voice";
 
 export type CoreView = "connecting" | StatusEvent["core"];
 
@@ -600,21 +600,34 @@ interface Hold {
   /** The person let go (or cancelled) already. */
   released: boolean;
   listening: Promise<boolean>;
+  /** Cancelling the reply this press interrupted. */
+  interrupted: Promise<void>;
+  /** A status poll has shown the microphone open. */
+  seenListening: boolean;
 }
 let hold: Hold | null = null;
+/** The reply the last spoken question started. */
+let spokenTurn: string | null = null;
 
 /** Every talk call goes through here: each RPC starts after the previous one resolved. */
 const talkOps = createSerial();
 
 export const talkSource = (): TalkSource | null => hold?.source ?? null;
 
-/** Voice may start from Home or Chat while no reply is being written. */
+export const talkBusy = (s: State): boolean =>
+  talkBlocked({
+    sending: s.sending,
+    streamingTurn: s.streaming?.turnId ?? null,
+    spokenTurn,
+    voice: s.voice?.state,
+  });
+
+/** Voice may start from Home or Chat unless other work is in the way. */
 export function canStartTalking(): boolean {
-  const busy = state.streaming !== null || state.sending;
   return (
     state.core === "ok" &&
     (state.view === "home" || state.view === "chat") &&
-    !busy &&
+    !talkBusy(state) &&
     state.voice !== null &&
     ["off", "ready", "speaking", "failed"].includes(state.voice.state)
   );
@@ -630,6 +643,9 @@ export function beginTalk(source: TalkSource): void {
     open: false,
     released: false,
     listening: Promise.resolve(false),
+    // Not awaited before listening: the microphone must open with the press.
+    interrupted: stopGenerating(),
+    seenListening: false,
   };
   setState({ voiceHeld: true, listenSince: current.startedAt, voiceNotice: null });
   current.listening = talkOps
@@ -661,6 +677,9 @@ export async function endTalk(cancel = false): Promise<void> {
   // Cold start: the voice was still loading when the person let go.
   const early = !current.open;
   setState({ voiceHeld: false });
+  // The Core leaves a capture it has not opened yet closed; queued behind
+  // `listen` this would arrive too late.
+  if (early) void api.voiceStop().catch(() => {});
   if (!(await current.listening)) {
     setState({ listenSince: null });
     return;
@@ -676,7 +695,23 @@ export async function endTalk(cancel = false): Promise<void> {
     voiceNotice("short");
     return;
   }
+  // The Core writes one reply at a time.
+  await current.interrupted;
   await talkOps.run(submitVoice);
+}
+
+/** The Core closes a capture held past its limit: end the hold and say why. */
+function watchHold(voice: VoiceView | null): void {
+  if (!hold?.open || !voice) return;
+  if (voice.state === "listening") {
+    hold.seenListening = true;
+    return;
+  }
+  // Until a poll has shown it open, this one may be older than the press.
+  if (!hold.seenListening) return;
+  hold = null;
+  setState({ voiceHeld: false, listenSince: null });
+  if (voice.last_error) toast(voice.last_error, "error");
 }
 
 /** The page is going away: close the microphone if the app thinks it is open. Best effort. */
@@ -695,6 +730,11 @@ export function cancelListening(): boolean {
     return true;
   }
   return false;
+}
+
+/** Silence the reply being spoken, if one is. */
+export function stopSpeaking(): void {
+  if (state.voice?.state === "speaking") void stopVoice();
 }
 
 /** Discard the capture and silence any reply. */
@@ -723,6 +763,7 @@ async function submitVoice(): Promise<void> {
       voiceNotice("nothing");
       return;
     }
+    spokenTurn = turn.turn_id;
     const userMessage: MessageView = {
       message_id: turn.user_message_id ?? localId(),
       role: "user",
@@ -746,10 +787,13 @@ async function submitVoice(): Promise<void> {
     setState({ sending: false, listenSince: null });
     void stopVoice(); // never leave the app believing the microphone is open
     const e = asDonnaError(error);
-    toast(
-      e.kind === "rpc" && e.code === "conflict" ? t("chatBusy") : `${t("sendFailed")} ${errorText(e)}`,
-      "error",
-    );
+    if (e.kind === "rpc" && e.code === "conflict") {
+      // Also how the Core refuses a release after it closed the microphone.
+      const why = await api.voiceStatus().then((v) => v.last_error, () => null);
+      toast(why ?? t("chatBusy"), "error");
+    } else {
+      toast(`${t("sendFailed")} ${errorText(e)}`, "error");
+    }
   }
 }
 
@@ -979,6 +1023,7 @@ function onStatus(event: StatusEvent): void {
     everConnected: state.everConnected || event.core === "ok",
   });
   setVoice(event.core === "ok" ? (event.voice ?? null) : null);
+  watchHold(event.core === "ok" ? (event.voice ?? null) : null);
   if (event.core === "ok" && !wasOk) {
     void refreshConversations();
     void refreshApprovals();

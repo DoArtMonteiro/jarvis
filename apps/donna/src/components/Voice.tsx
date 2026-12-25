@@ -9,6 +9,7 @@ import {
   setVoiceMuted,
   stopVoice,
   t,
+  talkBusy,
   talkSource,
   useStore,
 } from "../lib/store";
@@ -23,7 +24,7 @@ function useVoiceUi() {
   return voiceUi({
     core: s.core,
     view: s.voice,
-    busy: s.streaming !== null || s.sending,
+    busy: talkBusy(s),
     held: s.voiceHeld,
   });
 }
