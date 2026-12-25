@@ -25,7 +25,7 @@ use crate::message::decode_versioned;
 use crate::voice::{VoiceTurn, VoiceView};
 use crate::{
     ApprovalId, ApprovalStatus, Capability, ConversationId, DecodeError, Fingerprint, Goal, JobId,
-    JobStatus, MessageId, ProtocolVersion, RequestId, Summary, TaskId, ToolName,
+    JobStatus, MessageId, PressId, ProtocolVersion, RequestId, Summary, TaskId, ToolName,
     error::sanitize_message,
 };
 
@@ -152,20 +152,29 @@ pub enum RpcRequest {
     /// Push-to-talk (ADR 0025).
     VoiceStatus {},
     /// Push-to-talk pressed: open the microphone. Starts the voice helper if
-    /// it is not running. Any reply being spoken is silenced first.
-    VoiceListen {},
+    /// it is not running. Any reply being spoken is silenced first. `press`
+    /// names this press; if it has already been released, nothing is opened.
+    VoiceListen {
+        press: PressId,
+    },
     /// Push-to-talk released: close the microphone, transcribe what was
     /// said and send it as a message, like `chat_send`. The reply is spoken
     /// as it is written unless voice is muted. `language` is the person's
     /// setting, used when what was said is too short or mixed to tell its
     /// language; an explicit request ("answer in English") wins over both.
     VoiceSubmit {
+        press: PressId,
         #[serde(deserialize_with = "Option::deserialize")]
         conversation_id: Option<ConversationId>,
         language: ChatLanguage,
     },
     /// Close the microphone without sending anything, and stop speaking.
-    VoiceStop {},
+    /// `press` is the press being abandoned, or null for a stop that ends
+    /// whatever is pending.
+    VoiceStop {
+        #[serde(deserialize_with = "Option::deserialize")]
+        press: Option<PressId>,
+    },
     /// Mute or unmute spoken replies. Muting stops a reply being spoken.
     VoiceSetMuted {
         muted: bool,

@@ -594,6 +594,8 @@ function voiceNotice(voiceNotice: "short" | "nothing" | "ready"): void {
 export type TalkSource = "pointer" | "key" | "shortcut";
 interface Hold {
   source: TalkSource;
+  /** Names this press to the Core, so its release matches it even if it gets there first. */
+  press: string;
   startedAt: number;
   /** The Core has confirmed the microphone is open. */
   open: boolean;
@@ -637,6 +639,7 @@ export function beginTalk(source: TalkSource): void {
   if (hold || talkOps.pending > 0 || !canStartTalking()) return;
   const current: Hold = {
     source,
+    press: crypto.randomUUID(),
     startedAt: Date.now(),
     open: false,
     released: false,
@@ -648,7 +651,7 @@ export function beginTalk(source: TalkSource): void {
   // Never awaited, so neither opening nor closing the microphone waits for it.
   void stopGenerating();
   current.listening = talkOps
-    .run(() => api.voiceListen())
+    .run(() => api.voiceListen(current.press))
     .then((view) => {
       current.open = true;
       setVoice(view);
@@ -656,12 +659,12 @@ export function beginTalk(source: TalkSource): void {
     })
     .catch((error: unknown) => {
       toast(errorText(error), "error");
-      if (current.released) {
-        void stopVoice(); // harmless when nothing is open
-      } else if (hold === current) {
+      if (hold === current) {
         hold = null;
         setState({ voiceHeld: false, listenSince: null });
       }
+      // The Core may have opened the microphone although no answer came back.
+      void stopVoice(current.press); // harmless when nothing is open
       return false;
     });
   hold = current;
@@ -678,23 +681,23 @@ export async function endTalk(cancel = false): Promise<void> {
   setState({ voiceHeld: false });
   // The Core leaves a capture it has not opened yet closed; queued behind
   // `listen` this would arrive too late.
-  if (early) void api.voiceStop().catch(() => {});
+  if (early) void api.voiceStop(current.press).catch(() => {});
   if (!(await current.listening)) {
     setState({ listenSince: null });
     return;
   }
-  if (cancel) return void stopVoice();
+  if (cancel) return void stopVoice(current.press);
   if (early) {
-    await stopVoice();
+    await stopVoice(current.press);
     voiceNotice("ready");
     return;
   }
   if (isShortPress(Date.now() - current.startedAt)) {
-    await stopVoice();
+    await stopVoice(current.press);
     voiceNotice("short");
     return;
   }
-  await talkOps.run(submitVoice);
+  await talkOps.run(() => submitVoice(current.press));
 }
 
 /** The Core closes a capture held past its limit: end the hold and say why. */
@@ -713,7 +716,7 @@ function watchHold(voice: VoiceView | null): void {
 
 /** The page is going away: close the microphone if the app thinks it is open. Best effort. */
 export function stopVoiceOnUnload(): void {
-  if (hold || state.voice?.state === "listening") void api.voiceStop().catch(() => {});
+  if (hold || state.voice?.state === "listening") void api.voiceStop(hold?.press ?? null).catch(() => {});
 }
 
 /** Escape while the microphone is open: cancel, send nothing. True when it was used. */
@@ -734,11 +737,11 @@ export function stopSpeaking(): void {
   if (state.voice?.state === "speaking") void stopVoice();
 }
 
-/** Discard the capture and silence any reply. */
-export function stopVoice(): Promise<void> {
+/** Discard the capture and silence any reply. `press` is the one being ended, if any. */
+export function stopVoice(press: string | null = null): Promise<void> {
   return talkOps.run(async () => {
     try {
-      setVoice(await api.voiceStop());
+      setVoice(await api.voiceStop(press));
     } catch (error) {
       toast(errorText(error), "error");
       setState({ listenSince: null });
@@ -746,14 +749,14 @@ export function stopVoice(): Promise<void> {
   });
 }
 
-async function submitVoice(): Promise<void> {
+async function submitVoice(press: string): Promise<void> {
   // Home starts a new conversation; elsewhere the open one continues.
   const fresh = state.view === "home";
   const conversationId = fresh ? null : state.activeId;
   turnEpoch += 1;
   setState({ sending: true });
   try {
-    const result = await api.voiceSubmit(conversationId, chatLanguage());
+    const result = await api.voiceSubmit(press, conversationId, chatLanguage());
     const turn = result.turn;
     if (!turn) {
       setState({ sending: false });
@@ -782,7 +785,7 @@ async function submitVoice(): Promise<void> {
     void refreshConversations();
   } catch (error) {
     setState({ sending: false, listenSince: null });
-    void stopVoice(); // never leave the app believing the microphone is open
+    void stopVoice(press); // never leave the app believing the microphone is open
     const e = asDonnaError(error);
     if (e.kind === "rpc" && e.code === "conflict") {
       // Also how the Core refuses a release after it closed the microphone.

@@ -10,6 +10,7 @@
 //!   helper without an output device does.
 //! - `die` exits when asked to transcribe.
 //! - `long` hears a question whose reply the fake model writes slowly.
+//! - `drawl` hears English and never finishes saying what it is given.
 //! - `slow` takes a while to load its models.
 //! - `sluggish` takes a while to open the microphone.
 //! - `stray` reports a speaker failure while it opens the microphone.
@@ -134,6 +135,9 @@ fn main() {
             }),
             CoreToVoice::Speak { seq, .. } => {
                 send(&VoiceToCore::Speaking { seq, synth_ms: 5 });
+                if scenario == "drawl" {
+                    continue;
+                }
                 std::thread::sleep(Duration::from_millis(20));
                 send(&VoiceToCore::Spoken { seq });
             }

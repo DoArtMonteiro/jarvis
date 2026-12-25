@@ -14,7 +14,7 @@ use jarvis_core::config::{Config, SpeechEngine, SpeechModel};
 use jarvis_core::rpc::Endpoint;
 use jarvis_core::store::text_sha256;
 use jarvis_core::voice::pin_digest;
-use jarvis_protocol::TaskId;
+use jarvis_protocol::{PressId, TaskId};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
@@ -31,6 +31,26 @@ fn repo() -> PathBuf {
 
 fn python() -> String {
     std::env::var("JARVIS_TEST_PYTHON").unwrap_or_else(|_| "python3".to_owned())
+}
+
+// The talk control's requests. Each press has its own identifier, which its
+// release repeats.
+
+fn press() -> PressId {
+    PressId::new()
+}
+
+fn listen(press: PressId) -> Value {
+    json!({"type": "voice_listen", "press": press})
+}
+
+fn submit(press: PressId, language: &str) -> Value {
+    json!({"type": "voice_submit", "press": press, "conversation_id": null, "language": language})
+}
+
+/// A stop that names no press: Escape, or the Stop button.
+fn stop() -> Value {
+    json!({"type": "voice_stop", "press": null})
 }
 
 /// `cargo test` builds the examples next to the test binaries' directory.
@@ -281,9 +301,10 @@ resume_delay_ms = 0
 
     /// Hold and release push-to-talk.
     fn talk(&self, language: &str) -> Value {
-        let listening = self.call(json!({"type": "voice_listen"}));
+        let press = press();
+        let listening = self.call(listen(press));
         assert_eq!(listening["state"], "listening", "{listening}");
-        self.call(json!({"type": "voice_submit", "conversation_id": null, "language": language}))
+        self.call(submit(press, language))
     }
 
     fn reply(&self, turn: &str) -> Value {
@@ -368,8 +389,7 @@ fn portuguese_is_answered_by_sofia_and_muted_replies_are_not_spoken() {
 #[test]
 fn nothing_heard_sends_nothing_and_a_release_without_a_press_is_refused() {
     let voice = Voice::start("silent", false);
-    let early =
-        voice.call(json!({"type": "voice_submit", "conversation_id": null, "language": "en"}));
+    let early = voice.call(submit(press(), "en"));
     assert_eq!(early["code"], "conflict", "{early}");
     let turn = voice.talk("en");
     assert_eq!(turn["transcript"], "");
@@ -381,23 +401,16 @@ fn nothing_heard_sends_nothing_and_a_release_without_a_press_is_refused() {
 #[test]
 fn stop_closes_the_microphone_without_sending() {
     let voice = Voice::start("en", false);
-    assert_eq!(
-        voice.call(json!({"type": "voice_listen"}))["state"],
-        "listening"
-    );
-    assert_eq!(voice.call(json!({"type": "voice_stop"}))["state"], "ready");
-    let late =
-        voice.call(json!({"type": "voice_submit", "conversation_id": null, "language": "en"}));
+    assert_eq!(voice.call(listen(press()))["state"], "listening");
+    assert_eq!(voice.call(stop())["state"], "ready");
+    let late = voice.call(submit(press(), "en"));
     assert_eq!(late["code"], "conflict", "{late}");
 }
 
 #[test]
 fn a_microphone_left_open_is_closed_at_the_capture_limit() {
     let voice = Voice::start("en", false);
-    assert_eq!(
-        voice.call(json!({"type": "voice_listen"}))["state"],
-        "listening"
-    );
+    assert_eq!(voice.call(listen(press()))["state"], "listening");
     // max_listen_ms is 5 s; the Core closes it 2 s after that.
     std::thread::sleep(Duration::from_secs(8));
     let view = voice.status();
@@ -427,16 +440,13 @@ fn a_helper_that_dies_is_reported_and_replaced() {
     assert_eq!(turn["type"], "error", "{turn}");
     assert_eq!(voice.status()["state"], "failed");
     // The next press starts a new helper.
-    assert_eq!(
-        voice.call(json!({"type": "voice_listen"}))["state"],
-        "listening"
-    );
+    assert_eq!(voice.call(listen(press()))["state"], "listening");
 }
 
 #[test]
 fn a_model_that_does_not_match_its_pin_is_never_loaded() {
     let voice = Voice::start("en", true);
-    let refused = voice.call(json!({"type": "voice_listen"}));
+    let refused = voice.call(listen(press()));
     assert_eq!(refused["code"], "unavailable", "{refused}");
     assert!(
         refused["message"].as_str().unwrap().contains("sha256"),
@@ -467,11 +477,8 @@ fn a_game_stops_the_helper_and_voice_returns_after_it() {
     // standard input until it is killed.
     let name = format!("voicegame{}", std::env::consts::EXE_SUFFIX);
     let voice = Voice::start_with("en", false, true, Some(&name));
-    assert_eq!(
-        voice.call(json!({"type": "voice_listen"}))["state"],
-        "listening"
-    );
-    voice.call(json!({"type": "voice_stop"}));
+    assert_eq!(voice.call(listen(press()))["state"], "listening");
+    voice.call(stop());
 
     let game_exe = voice.dir.path().join(&name);
     std::fs::copy(example("fake_voice_helper"), &game_exe).unwrap();
@@ -482,7 +489,7 @@ fn a_game_stops_the_helper_and_voice_returns_after_it() {
         .unwrap();
     let paused = voice.settle("ready");
     assert_eq!(paused["state"], "paused_for_game", "{paused}");
-    let refused = voice.call(json!({"type": "voice_listen"}));
+    let refused = voice.call(listen(press()));
     assert_eq!(refused["code"], "unavailable", "{refused}");
 
     game.kill().unwrap();
@@ -492,52 +499,74 @@ fn a_game_stops_the_helper_and_voice_returns_after_it() {
         after["state"], "off",
         "the helper starts again on the next press: {after}"
     );
-    assert_eq!(
-        voice.call(json!({"type": "voice_listen"}))["state"],
-        "listening"
-    );
+    assert_eq!(voice.call(listen(press()))["state"], "listening");
 }
 
 #[test]
 fn a_release_while_the_models_load_keeps_the_microphone_closed() {
+    let held = press();
     for release in [
-        json!({"type": "voice_stop"}),
-        json!({"type": "voice_submit", "conversation_id": null, "language": "en"}),
+        stop(),
+        json!({"type": "voice_stop", "press": held}),
+        submit(held, "en"),
     ] {
         let voice = Voice::start("slow", false);
         std::thread::scope(|scope| {
-            let press = scope.spawn(|| voice.call(json!({"type": "voice_listen"})));
+            let pressed = scope.spawn(|| voice.call(listen(held)));
             voice.reach("loading");
             voice.call(release.clone());
-            let view = press.join().unwrap();
+            let view = pressed.join().unwrap();
             assert_eq!(view["state"], "ready", "{view}");
         });
         assert_eq!(voice.commands(), ["configure"], "{release}");
         // The next press opens it as usual.
-        let next = voice.call(json!({"type": "voice_listen"}));
+        let next = voice.call(listen(press()));
         assert_eq!(next["state"], "listening", "{next}");
     }
+}
+
+#[test]
+fn a_release_that_overtakes_its_press_keeps_the_microphone_closed() {
+    let voice = Voice::start("en", false);
+    for end in ["stop", "submit"] {
+        let held = press();
+        // The release is served first, as it can be on another connection.
+        if end == "stop" {
+            voice.call(json!({"type": "voice_stop", "press": held}));
+        } else {
+            let early = voice.call(submit(held, "en"));
+            assert_eq!(early["code"], "conflict", "{early}");
+        }
+        let late = voice.call(listen(held));
+        assert_eq!(late["state"], "off", "{end}: {late}");
+    }
+    assert!(
+        voice.commands().is_empty(),
+        "the helper was never needed: {:?}",
+        voice.commands()
+    );
+    assert_eq!(voice.call(listen(press()))["state"], "listening");
 }
 
 #[test]
 fn the_microphone_is_not_reported_closed_while_it_is_being_opened() {
     let voice = Voice::start("sluggish", false);
     std::thread::scope(|scope| {
-        let press = scope.spawn(|| voice.call(json!({"type": "voice_listen"})));
+        let pressed = scope.spawn(|| voice.call(listen(press())));
         let deadline = Instant::now() + WAIT;
         while !voice.commands().iter().any(|c| c == "listen") {
             assert!(Instant::now() < deadline, "never asked: {}", voice.log());
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(voice.status()["state"], "listening");
-        assert_eq!(press.join().unwrap()["state"], "listening");
+        assert_eq!(pressed.join().unwrap()["state"], "listening");
     });
 }
 
 #[test]
 fn an_unrelated_failure_while_opening_does_not_leave_the_microphone_open() {
     let voice = Voice::start("stray", false);
-    let refused = voice.call(json!({"type": "voice_listen"}));
+    let refused = voice.call(listen(press()));
     assert_eq!(refused["code"], "unavailable", "{refused}");
     assert_eq!(voice.commands(), ["configure", "listen", "discard"]);
     assert_eq!(voice.status()["state"], "ready");
@@ -546,8 +575,8 @@ fn an_unrelated_failure_while_opening_does_not_leave_the_microphone_open() {
 #[test]
 fn an_unrelated_failure_while_closing_is_not_taken_as_the_answer() {
     let voice = Voice::start("noisy", false);
-    voice.call(json!({"type": "voice_listen"}));
-    let view = voice.call(json!({"type": "voice_stop"}));
+    voice.call(listen(press()));
+    let view = voice.call(stop());
     assert_eq!(view["state"], "ready", "{view}");
     assert!(view["last_error"].is_null(), "{view}");
 }
@@ -555,12 +584,12 @@ fn an_unrelated_failure_while_closing_is_not_taken_as_the_answer() {
 #[test]
 fn a_helper_that_does_not_confirm_the_microphone_closed_is_stopped() {
     let voice = Voice::start("deaf", false);
-    voice.call(json!({"type": "voice_listen"}));
-    let view = voice.call(json!({"type": "voice_stop"}));
+    voice.call(listen(press()));
+    let view = voice.call(stop());
     assert_eq!(view["state"], "failed", "{view}");
 
     // The same at the capture limit (max_listen_ms is 5 s, plus 2 s).
-    voice.call(json!({"type": "voice_listen"}));
+    voice.call(listen(press()));
     std::thread::sleep(Duration::from_secs(8));
     let view = voice.status();
     assert_eq!(view["state"], "failed", "{view}");
@@ -575,10 +604,10 @@ fn a_helper_that_does_not_confirm_the_microphone_closed_is_stopped() {
 #[test]
 fn a_helper_the_core_can_no_longer_hear_is_stopped_on_release() {
     let voice = Voice::start("babble", false);
-    voice.call(json!({"type": "voice_listen"}));
+    voice.call(listen(press()));
     // Let the Core read the broken frame.
     std::thread::sleep(Duration::from_millis(500));
-    let view = voice.call(json!({"type": "voice_stop"}));
+    let view = voice.call(stop());
     assert_eq!(view["state"], "failed", "{view}");
 }
 
@@ -597,4 +626,23 @@ fn cancelling_a_reply_stops_it_being_spoken() {
         voice.commands(),
         ["configure", "listen", "transcribe", "silence"]
     );
+}
+
+#[test]
+fn cancelling_a_written_reply_stops_it_being_spoken() {
+    let voice = Voice::start("drawl", false);
+    let turn = voice.talk("en");
+    let id = turn["turn"]["turn_id"].as_str().unwrap().to_owned();
+    assert_eq!(voice.reply(&id)["status"], "complete");
+    let deadline = Instant::now() + WAIT;
+    while !voice.commands().iter().any(|c| c == "speak") {
+        assert!(Instant::now() < deadline, "never spoke: {}", voice.log());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(voice.status()["state"], "speaking");
+
+    voice.call(json!({"type": "chat_cancel", "turn_id": id}));
+    let view = voice.status();
+    assert_eq!(view["state"], "ready", "{view}");
+    assert_eq!(voice.commands().last().unwrap(), "silence");
 }

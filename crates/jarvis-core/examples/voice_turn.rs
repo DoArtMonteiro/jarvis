@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use jarvis_core::config::Config;
 use jarvis_core::rpc::Endpoint;
 use jarvis_core::rpc::client::Client;
-use jarvis_protocol::{ChatLanguage, ConversationId, RpcRequest, RpcResponse, VoiceState};
+use jarvis_protocol::{ChatLanguage, ConversationId, PressId, RpcRequest, RpcResponse, VoiceState};
 
 async fn call(client: &mut Client, request: RpcRequest) -> Result<RpcResponse, String> {
     match client.call(&request).await.map_err(|e| e.to_string())? {
@@ -66,7 +66,8 @@ async fn main() -> Result<(), String> {
 
     let start = Instant::now();
     let stamp = |what: &str| println!("{:>6} ms  {what}", start.elapsed().as_millis());
-    call(&mut client, RpcRequest::VoiceListen {}).await?;
+    let press = PressId::new();
+    call(&mut client, RpcRequest::VoiceListen { press }).await?;
     stamp("listening (push-to-talk pressed)");
     let pressed = Instant::now();
     if let Some((program, rest)) = speaker.split_first() {
@@ -85,6 +86,7 @@ async fn main() -> Result<(), String> {
     let RpcResponse::VoiceTurn(turn) = call(
         &mut client,
         RpcRequest::VoiceSubmit {
+            press,
             conversation_id: conversation,
             language: ChatLanguage::Auto,
         },
@@ -144,7 +146,7 @@ async fn main() -> Result<(), String> {
             {
                 let request = match how {
                     "mute" => RpcRequest::VoiceSetMuted { muted: true },
-                    _ => RpcRequest::VoiceStop {},
+                    _ => RpcRequest::VoiceStop { press: None },
                 };
                 interrupted = Some(Instant::now());
                 let RpcResponse::Voice(after) = call(&mut client, request).await? else {

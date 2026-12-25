@@ -15,16 +15,16 @@
 mod helper;
 pub mod speech;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use jarvis_protocol::{
-    ChatLanguage, ChatText, ConversationId, CoreToVoice, MessageId, MessageStatus, SpokenText,
-    SttSpec, VoiceId, VoiceModelSpec, VoiceProfileSpec, VoiceState, VoiceToCore, VoiceTurn,
-    VoiceTurnStats, VoiceView,
+    ChatLanguage, ChatText, ConversationId, CoreToVoice, MessageId, MessageStatus, PressId,
+    SpokenText, SttSpec, VoiceId, VoiceModelSpec, VoiceProfileSpec, VoiceState, VoiceToCore,
+    VoiceTurn, VoiceTurnStats, VoiceView,
 };
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
@@ -46,6 +46,9 @@ const SPEAK_LIMIT: Duration = Duration::from_secs(600);
 /// Playback that makes no progress for this long has stopped (a device that
 /// went away, a helper that hangs).
 const PLAYBACK_STALL: Duration = Duration::from_secs(45);
+/// How many ended presses are remembered, for a release that overtook its
+/// press. It only has to outlast requests sent a moment apart.
+const RELEASED_PRESSES: usize = 32;
 
 #[derive(Debug, thiserror::Error)]
 pub enum VoiceError {
@@ -70,8 +73,8 @@ struct Inner {
     last_error: Option<String>,
     last_turn: Option<VoiceTurnStats>,
     last_used: Instant,
-    /// Cancels the reply being spoken.
-    speech: Option<CancellationToken>,
+    /// The reply being spoken, and what cancels it.
+    speech: Option<(MessageId, CancellationToken)>,
     /// Counts spoken replies, so a finished one does not clear a newer one.
     speech_generation: u64,
     seq: u32,
@@ -81,9 +84,35 @@ struct Inner {
     starting: Option<Arc<Helper>>,
     /// Counts microphone openings, so a late close does not end a newer one.
     listen_epoch: u64,
-    /// Counts releases of the talk control, so one that arrives before the
+    /// Counts stops that name no press, so one that arrives before the
     /// microphone is opened keeps it closed.
-    releases: u64,
+    stops: u64,
+    /// The presses most recently ended. Their release may overtake them.
+    released: VecDeque<PressId>,
+}
+
+impl Inner {
+    /// Every state change goes through here: while a game runs nothing else
+    /// is reported, whatever an operation already under way found out.
+    fn set(&mut self, state: VoiceState) {
+        self.state = if self.game {
+            VoiceState::PausedForGame
+        } else {
+            state
+        };
+    }
+
+    /// The talk control was let go: `press`, or whichever was held.
+    fn release(&mut self, press: Option<PressId>) {
+        let Some(press) = press else {
+            self.stops += 1;
+            return;
+        };
+        if self.released.len() == RELEASED_PRESSES {
+            self.released.pop_front();
+        }
+        self.released.push_back(press);
+    }
 }
 
 /// A file's size and modification time, to notice a change after its pin
@@ -134,7 +163,8 @@ impl Voice {
                 helper_pid: None,
                 starting: None,
                 listen_epoch: 0,
-                releases: 0,
+                stops: 0,
+                released: VecDeque::new(),
             }),
             talk: tokio::sync::Mutex::new(()),
             helper: tokio::sync::Mutex::new(None),
@@ -166,26 +196,27 @@ impl Voice {
     }
 
     fn set_state(&self, state: VoiceState) {
-        self.inner().state = state;
+        self.inner().set(state);
     }
 
     fn fail(&self, error: &str) -> VoiceError {
         let mut inner = self.inner();
-        // A game's pause is not a failure, whatever the helper did meanwhile.
-        inner.state = if inner.game {
-            VoiceState::PausedForGame
-        } else {
-            VoiceState::Failed
-        };
+        inner.set(VoiceState::Failed);
         inner.last_error = Some(error.to_owned());
         VoiceError::Unavailable(error.to_owned())
     }
 
     /// Push-to-talk pressed.
-    pub async fn listen(self: &Arc<Self>) -> Result<VoiceView, VoiceError> {
-        // Read before waiting: a release from here on, while the models load
-        // say, cancels this press.
-        let releases = self.inner().releases;
+    pub async fn listen(self: &Arc<Self>, press: PressId) -> Result<VoiceView, VoiceError> {
+        // Read before waiting: a stop from here on, while the models load say,
+        // cancels this press, and so does its release at any time.
+        let (stops, released) = {
+            let inner = self.inner();
+            (inner.stops, inner.released.contains(&press))
+        };
+        if released {
+            return Ok(self.status());
+        }
         let _talk = self.talk.lock().await;
         if self.inner().game {
             return Err(VoiceError::Paused);
@@ -195,9 +226,12 @@ impl Voice {
         let max_ms = u32::try_from(self.config.max_listen.as_millis()).unwrap_or(u32::MAX);
         let epoch = {
             let mut inner = self.inner();
-            (inner.releases == releases).then(|| {
+            if inner.game {
+                return Err(VoiceError::Paused);
+            }
+            (inner.stops == stops && !inner.released.contains(&press)).then(|| {
                 // From here the microphone may be open.
-                inner.state = VoiceState::Listening;
+                inner.set(VoiceState::Listening);
                 inner.last_error = None;
                 inner.last_used = Instant::now();
                 inner.listen_epoch += 1;
@@ -238,7 +272,7 @@ impl Voice {
                 return;
             }
             let mut inner = voice.inner();
-            inner.state = VoiceState::Ready;
+            inner.set(VoiceState::Ready);
             inner.last_error = Some(format!(
                 "push-to-talk was held for more than {} s; nothing was sent",
                 voice.config.max_listen.as_secs()
@@ -252,8 +286,9 @@ impl Voice {
         self: &Arc<Self>,
         conversation: Option<ConversationId>,
         setting: ChatLanguage,
+        press: PressId,
     ) -> Result<VoiceTurn, VoiceError> {
-        self.inner().releases += 1;
+        self.inner().release(Some(press));
         let _talk = self.talk.lock().await;
         if self.inner().state != VoiceState::Listening {
             return Err(VoiceError::NotListening);
@@ -286,7 +321,7 @@ impl Voice {
         {
             let mut inner = self.inner();
             inner.last_used = Instant::now();
-            inner.state = VoiceState::Ready;
+            inner.set(VoiceState::Ready);
             inner.last_turn = Some(VoiceTurnStats {
                 audio_ms,
                 stt_ms,
@@ -319,9 +354,10 @@ impl Voice {
         })
     }
 
-    /// Close the microphone without sending, and stop speaking.
-    pub async fn stop(&self) -> VoiceView {
-        self.inner().releases += 1;
+    /// Close the microphone without sending, and stop speaking. `press` is
+    /// the one that was let go, if the client is ending one.
+    pub async fn stop(&self, press: Option<PressId>) -> VoiceView {
+        self.inner().release(press);
         let _talk = self.talk.lock().await;
         self.silence().await;
         if self.inner().state == VoiceState::Listening && self.close_microphone().await.is_ok() {
@@ -361,20 +397,33 @@ impl Voice {
 
     /// Stop the reply being spoken, if any.
     async fn silence(&self) {
-        let token = self.inner().speech.take();
-        if let Some(token) = token {
-            token.cancel();
-            if let Some(helper) = self.current_helper().await {
-                let _ = helper
-                    .request(&CoreToVoice::Silence {}, REPLY_TIMEOUT, |m| {
-                        matches!(m, VoiceToCore::Silenced {})
-                    })
-                    .await;
-            }
-            let mut inner = self.inner();
-            if inner.state == VoiceState::Speaking {
-                inner.state = VoiceState::Ready;
-            }
+        let speech = self.inner().speech.take();
+        if let Some((_, token)) = speech {
+            self.hush(token).await;
+        }
+    }
+
+    /// Stop speaking the reply of `turn`, if that is the one being spoken. A
+    /// reply already written may still be playing.
+    pub async fn cancel_speech(&self, turn: MessageId) {
+        let speech = self.inner().speech.take_if(|(spoken, _)| *spoken == turn);
+        if let Some((_, token)) = speech {
+            self.hush(token).await;
+        }
+    }
+
+    async fn hush(&self, token: CancellationToken) {
+        token.cancel();
+        if let Some(helper) = self.current_helper().await {
+            let _ = helper
+                .request(&CoreToVoice::Silence {}, REPLY_TIMEOUT, |m| {
+                    matches!(m, VoiceToCore::Silenced {})
+                })
+                .await;
+        }
+        let mut inner = self.inner();
+        if inner.state == VoiceState::Speaking {
+            inner.set(VoiceState::Ready);
         }
     }
 
@@ -389,24 +438,31 @@ impl Voice {
         let token = CancellationToken::new();
         let generation = {
             let mut inner = self.inner();
-            if let Some(old) = inner.speech.replace(token.clone()) {
+            // A game that started while the message was being sent.
+            if inner.game {
+                return;
+            }
+            if let Some((_, old)) = inner.speech.replace((turn, token.clone())) {
                 old.cancel();
             }
             inner.speech_generation += 1;
-            inner.state = VoiceState::Speaking;
+            inner.set(VoiceState::Speaking);
             inner.speech_generation
         };
         let voice = Arc::clone(self);
         tokio::spawn(async move {
-            let outcome = tokio::select! {
-                () = token.cancelled() => None,
-                result = tokio::time::timeout(
-                    SPEAK_LIMIT,
-                    voice.follow_and_speak(&helper, turn, language, released),
-                ) => Some(result.unwrap_or_else(|_| {
-                    Err(VoiceError::Unavailable("the spoken reply took too long".into()))
-                })),
-            };
+            // It watches the token itself: dropped from outside, it could
+            // leave a frame half written.
+            let outcome = tokio::time::timeout(
+                SPEAK_LIMIT,
+                voice.follow_and_speak(&helper, turn, language, released, &token),
+            )
+            .await
+            .unwrap_or_else(|_| {
+                Err(VoiceError::Unavailable(
+                    "the spoken reply took too long".into(),
+                ))
+            });
             // Whatever is still queued must not play on after the reply was
             // given up on, unless a newer reply already replaced it: a late
             // Silence would cut that one off.
@@ -414,10 +470,10 @@ impl Voice {
                 let inner = voice.inner();
                 inner.speech_generation == generation && inner.speech.is_some()
             };
-            if let Some(Err(error)) = &outcome {
+            if let Err(error) = &outcome {
                 tracing::warn!(%error, "a spoken reply stopped early");
             }
-            if current && matches!(outcome, Some(Ok(true) | Err(_))) {
+            if current && matches!(outcome, Ok(true) | Err(_)) {
                 let _ = helper
                     .request(&CoreToVoice::Silence {}, REPLY_TIMEOUT, |m| {
                         matches!(m, VoiceToCore::Silenced {})
@@ -428,9 +484,9 @@ impl Voice {
             if inner.speech_generation == generation && inner.speech.is_some() {
                 inner.speech = None;
                 if inner.state == VoiceState::Speaking {
-                    inner.state = VoiceState::Ready;
+                    inner.set(VoiceState::Ready);
                 }
-                if let Some(Err(error)) = outcome {
+                if let Err(error) = outcome {
                     inner.last_error = Some(error.to_string());
                 }
                 inner.last_used = Instant::now();
@@ -446,6 +502,7 @@ impl Voice {
         turn: MessageId,
         language: ChatLanguage,
         released: Instant,
+        cancelled: &CancellationToken,
     ) -> Result<bool, VoiceError> {
         let Some(inference) = self.inference.as_ref() else {
             return Ok(false);
@@ -458,7 +515,10 @@ impl Voice {
         let mut last_seq = None;
         let mut first_seq = None;
         loop {
-            let delta = inference.poll(turn, cursor, Duration::from_secs(2)).await?;
+            let delta = tokio::select! {
+                () = cancelled.cancelled() => return Ok(false),
+                delta = inference.poll(turn, cursor, Duration::from_secs(2)) => delta?,
+            };
             if delta.status == MessageStatus::Cancelled {
                 return Ok(true);
             }
@@ -488,12 +548,13 @@ impl Voice {
                     inner.seq
                 };
                 first_seq.get_or_insert(seq);
+                let speak = CoreToVoice::Speak {
+                    seq,
+                    profile: chosen,
+                    text,
+                };
                 helper
-                    .send(&CoreToVoice::Speak {
-                        seq,
-                        profile: chosen,
-                        text,
-                    })
+                    .send_unless(&speak, Some(cancelled))
                     .await
                     .map_err(|e| VoiceError::Unavailable(e.to_string()))?;
                 last_seq = Some(seq);
@@ -534,7 +595,11 @@ impl Voice {
                     "the reply could not be spoken (see the Core's log)".into(),
                 ));
             }
-            match tokio::time::timeout(PLAYBACK_STALL, progress.changed()).await {
+            let changed = tokio::select! {
+                () = cancelled.cancelled() => return Ok(false),
+                changed = tokio::time::timeout(PLAYBACK_STALL, progress.changed()) => changed,
+            };
+            match changed {
                 Ok(Ok(())) => {}
                 Ok(Err(_)) => return Ok(false),
                 Err(_) => {
@@ -598,7 +663,7 @@ impl Voice {
             let mut inner = self.inner();
             inner.starting = None;
             inner.helper_pid = None;
-            inner.state = VoiceState::PausedForGame;
+            inner.set(VoiceState::PausedForGame);
             return Err(VoiceError::Paused);
         }
         // The governor stops a starting helper directly, without this lock.
@@ -612,13 +677,13 @@ impl Voice {
             helper.stop();
             let mut inner = self.inner();
             inner.helper_pid = None;
-            inner.state = VoiceState::PausedForGame;
+            inner.set(VoiceState::PausedForGame);
             return Err(VoiceError::Paused);
         }
         match ready {
             Ok(ready) => {
                 let mut inner = self.inner();
-                inner.state = VoiceState::Ready;
+                inner.set(VoiceState::Ready);
                 inner.input = ready.input;
                 inner.output = ready.output;
                 inner.load_ms = Some(ready.load_ms);
@@ -650,7 +715,7 @@ impl Voice {
                     inner.state,
                     VoiceState::Listening | VoiceState::Transcribing
                 ) {
-                    inner.state = VoiceState::Ready;
+                    inner.set(VoiceState::Ready);
                 }
                 inner.last_error = Some(message.clone());
                 VoiceError::Unavailable(message)
@@ -678,7 +743,7 @@ impl Voice {
 
     async fn stop_helper(&self, state: VoiceState) {
         let helper = self.helper.lock().await.take();
-        if let Some(token) = self.inner().speech.take() {
+        if let Some((_, token)) = self.inner().speech.take() {
             token.cancel();
         }
         if let Some(helper) = helper {
@@ -686,7 +751,7 @@ impl Voice {
         }
         let mut inner = self.inner();
         inner.helper_pid = None;
-        inner.state = state;
+        inner.set(state);
     }
 
     /// Check every model's files against its pin before the helper loads
@@ -865,4 +930,44 @@ pub fn pin_digest(model: &SpeechModel) -> std::io::Result<String> {
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn voice() -> Arc<Voice> {
+        let model = SpeechModel {
+            engine: SpeechEngine::Kokoro,
+            dir: PathBuf::new(),
+            file: None,
+            lang: None,
+            speaker: 0,
+            sha256: String::new(),
+        };
+        let config = VoiceConfig {
+            helper: PathBuf::new(),
+            threads: 1,
+            idle_unload: Duration::from_secs(60),
+            max_listen: Duration::from_secs(1),
+            load_timeout: Duration::from_secs(1),
+            muted: false,
+            stt: model.clone(),
+            donna: model,
+            sofia: None,
+        };
+        Voice::new(config, None)
+    }
+
+    #[tokio::test]
+    async fn closing_the_microphone_does_not_end_a_games_pause() {
+        let voice = voice();
+        // The governor has seen the game and not yet set the state.
+        {
+            let mut inner = voice.inner();
+            inner.game = true;
+            inner.state = VoiceState::Listening;
+        }
+        assert_eq!(voice.stop(None).await.state, VoiceState::PausedForGame);
+    }
 }

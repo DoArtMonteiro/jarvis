@@ -38,8 +38,8 @@ pub use chat::{
 };
 pub use error::{ErrorCode, WireError};
 pub use ids::{
-    ApprovalId, ConversationId, Fingerprint, InvalidId, JobId, MessageId, PayloadId, RequestId,
-    SessionId, TaskId, ToolName,
+    ApprovalId, ConversationId, Fingerprint, InvalidId, JobId, MessageId, PayloadId, PressId,
+    RequestId, SessionId, TaskId, ToolName,
 };
 pub use message::{
     CoreMessage, DecodeError, ErrorMessage, Hello, JobAssignment, JobOutcome, JobResult, Label,

@@ -36,9 +36,13 @@ export function onKey(event: KeyboardEvent): void {
     if (!event.repeat) beginTalk("shortcut");
     return;
   }
-  if (event.key === "Escape" && cancelListening()) {
-    event.preventDefault();
-    return;
+  if (event.key === "Escape") {
+    if (cancelListening()) {
+      event.preventDefault();
+      return;
+    }
+    // Speech is heard on every screen, whatever is open over it.
+    if (!event.repeat) stopSpeaking();
   }
   if (ctrl && !event.altKey && /^Digit[1-5]$/.test(event.code)) {
     const screen = SCREENS[Number(event.code.slice(5)) - 1];
@@ -64,8 +68,6 @@ export function onKey(event: KeyboardEvent): void {
       setState({ historyOpen: false });
       return;
     }
-    // Speech is heard on every screen.
-    stopSpeaking();
     // Escape stops a reply only where the reply is on screen.
     if (current.view === "chat" && (document.activeElement as HTMLElement | null)?.id !== "search") {
       void stopGenerating();

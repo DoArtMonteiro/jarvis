@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Listeners } from "./api";
 import type { VoiceState, VoiceTurn, VoiceView } from "./types";
 
@@ -19,10 +19,10 @@ const turn = (id: string): VoiceTurn => ({
 });
 
 const api = {
-  voiceListen: vi.fn<() => Promise<VoiceView>>(),
-  voiceStop: vi.fn<() => Promise<VoiceView>>(),
+  voiceListen: vi.fn<(press: string) => Promise<VoiceView>>(),
+  voiceStop: vi.fn<(press: string | null) => Promise<VoiceView>>(),
   voiceStatus: vi.fn<() => Promise<VoiceView>>(),
-  voiceSubmit: vi.fn<() => Promise<VoiceTurn>>(),
+  voiceSubmit: vi.fn<(press: string) => Promise<VoiceTurn>>(),
   chatCancel: vi.fn<(turnId: string) => Promise<unknown>>(),
   chatFollow: vi.fn(async () => {}),
   listConversations: vi.fn(async () => []),
@@ -40,6 +40,7 @@ vi.mock("./api", () => ({
 }));
 
 let store: typeof import("./store");
+let onKey: typeof import("../components/App").onKey;
 let clock = 0;
 
 /** Let resolved promises run their callbacks. */
@@ -61,6 +62,12 @@ async function release() {
   await flush();
 }
 
+// The first import of the app compiles every component, which can outlast a
+// test's time limit on a busy machine: pay for it once, out here.
+beforeAll(async () => {
+  await import("../components/App");
+}, 60_000);
+
 beforeEach(async () => {
   vi.resetModules();
   vi.clearAllMocks();
@@ -72,6 +79,7 @@ beforeEach(async () => {
   api.voiceSubmit.mockResolvedValue(turn("t1"));
   api.chatCancel.mockResolvedValue(null);
   store = await import("./store");
+  ({ onKey } = await import("../components/App"));
   await store.start();
   store.setState({ core: "ok", view: "home", voice: view("ready") });
 });
@@ -122,12 +130,75 @@ describe("pressing to talk while the reply is spoken", () => {
   });
 });
 
+describe("the press identifier", () => {
+  const pressed = () => api.voiceListen.mock.calls.map(([id]) => id);
+
+  it("is new for each press and repeated by its release", async () => {
+    await press();
+    await release();
+    poll(view("ready"));
+    store.setState({ streaming: null });
+    await press();
+    await release();
+    const [first, second] = pressed();
+    expect(first).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+    expect(second).not.toBe(first);
+    expect(api.voiceSubmit.mock.calls.map(([id]) => id)).toEqual([first, second]);
+  });
+
+  it("goes with the release sent ahead of the microphone opening", async () => {
+    let opened: (voice: VoiceView) => void = () => {};
+    api.voiceListen.mockImplementation(() => new Promise((resolve) => (opened = resolve)));
+    await press();
+    const released = store.endTalk();
+    await flush();
+    expect(api.voiceStop.mock.calls).toEqual([[pressed()[0]]]);
+    opened(view("ready"));
+    await released;
+  });
+});
+
+describe("a listen request that fails while the control is held", () => {
+  it("ends the press at the Core, which may have opened the microphone", async () => {
+    api.voiceListen.mockRejectedValue({ kind: "unreachable", message: "pipe closed" });
+    await press();
+    await flush();
+    expect(api.voiceStop.mock.calls).toEqual([[api.voiceListen.mock.calls[0]?.[0]]]);
+    expect(store.getState().voiceHeld).toBe(false);
+  });
+});
+
 describe("Escape", () => {
-  const escape = async () => {
-    const { onKey } = await import("../components/App");
-    onKey(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+  const escape = async (event = new KeyboardEvent("keydown", { key: "Escape", cancelable: true })) => {
+    onKey(event);
     await flush();
   };
+
+  it("stops speech with a dialog open, and leaves the dialog to close itself", async () => {
+    const dialog = document.body.appendChild(document.createElement("dialog"));
+    dialog.setAttribute("open", "");
+    store.setState({ voice: view("speaking") });
+    const event = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+    await escape(event);
+    dialog.remove();
+    expect(api.voiceStop).toHaveBeenCalledTimes(1);
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it("stops speech while it closes the history drawer", async () => {
+    store.setState({ voice: view("speaking"), view: "chat", historyOpen: true });
+    await escape();
+    expect(api.voiceStop).toHaveBeenCalledTimes(1);
+    expect(store.getState().historyOpen).toBe(false);
+  });
+
+  it("stops speech when something else has already taken the key", async () => {
+    store.setState({ voice: view("speaking") });
+    const event = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+    event.preventDefault();
+    await escape(event);
+    expect(api.voiceStop).toHaveBeenCalledTimes(1);
+  });
 
   it("stops speech on any screen", async () => {
     store.setState({ voice: view("speaking") });

@@ -359,9 +359,9 @@ async fn handle(state: &RpcState, request: RpcRequest, peer: &Peer) -> RpcRespon
             }
         }
         voice @ (RpcRequest::VoiceStatus {}
-        | RpcRequest::VoiceListen {}
+        | RpcRequest::VoiceListen { .. }
         | RpcRequest::VoiceSubmit { .. }
-        | RpcRequest::VoiceStop {}
+        | RpcRequest::VoiceStop { .. }
         | RpcRequest::VoiceSetMuted { .. }) => voice_request(state, voice).await,
         chat => chat_request(state, chat).await,
     };
@@ -379,12 +379,13 @@ async fn voice_request(state: &RpcState, request: RpcRequest) -> Result<RpcRespo
     };
     let response = match request {
         RpcRequest::VoiceStatus {} => RpcResponse::Voice(voice.status()),
-        RpcRequest::VoiceListen {} => RpcResponse::Voice(voice.listen().await?),
+        RpcRequest::VoiceListen { press } => RpcResponse::Voice(voice.listen(press).await?),
         RpcRequest::VoiceSubmit {
+            press,
             conversation_id,
             language,
-        } => RpcResponse::VoiceTurn(voice.submit(conversation_id, language).await?),
-        RpcRequest::VoiceStop {} => RpcResponse::Voice(voice.stop().await),
+        } => RpcResponse::VoiceTurn(voice.submit(conversation_id, language, press).await?),
+        RpcRequest::VoiceStop { press } => RpcResponse::Voice(voice.stop(press).await),
         RpcRequest::VoiceSetMuted { muted } => RpcResponse::Voice(voice.set_muted(muted).await),
         _ => {
             return Err(RpcError::new(RpcErrorCode::Internal, "not a voice request"));
@@ -460,6 +461,10 @@ async fn chat_request(state: &RpcState, request: RpcRequest) -> Result<RpcRespon
             RpcResponse::ChatDelta(inference.poll(turn_id, cursor, wait).await?)
         }
         RpcRequest::ChatCancel { turn_id } => {
+            // Before the reply is cancelled, so that it is silenced once.
+            if let Some(voice) = state.voice.as_ref() {
+                voice.cancel_speech(turn_id).await;
+            }
             RpcResponse::ChatDelta(inference.cancel(turn_id).await?)
         }
         RpcRequest::ListConversations { query, limit } => RpcResponse::Conversations {

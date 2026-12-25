@@ -6,8 +6,8 @@ use std::sync::Arc;
 use jarvis_protocol::{
     ApprovalId, ApprovalView, CONTEXT_SIZES, ChatLanguage, ChatText, ChatTurn, ClipboardProposal,
     ClipboardText, ConversationId, ConversationSummary, ConversationView, Fingerprint,
-    InferenceView, JobId, JobView, MessageId, RETENTION_DAYS, RpcRequest, RpcResponse, SearchQuery,
-    Summary, VoiceTurn, VoiceView, encode_rpc_request, strip_hidden,
+    InferenceView, JobId, JobView, MessageId, PressId, RETENTION_DAYS, RpcRequest, RpcResponse,
+    SearchQuery, Summary, VoiceTurn, VoiceView, encode_rpc_request, strip_hidden,
 };
 use serde::Serialize;
 use tauri::{AppHandle, State};
@@ -43,6 +43,10 @@ fn chat_text(raw: &str) -> Reply<ChatText> {
 
 fn conversation_id(value: String) -> Reply<ConversationId> {
     parse("conversation id", ConversationId::try_from(value))
+}
+
+fn press_id(value: String) -> Reply<PressId> {
+    parse("press id", PressId::try_from(value))
 }
 
 fn language(value: &str) -> Reply<ChatLanguage> {
@@ -351,8 +355,9 @@ pub async fn voice_status(state: Shared<'_>) -> Reply<VoiceView> {
 /// Push-to-talk pressed: the Core opens the microphone. No audio reaches
 /// this app.
 #[tauri::command]
-pub async fn voice_listen(state: Shared<'_>) -> Reply<VoiceView> {
-    voice(&state, &RpcRequest::VoiceListen {}).await
+pub async fn voice_listen(state: Shared<'_>, press: String) -> Reply<VoiceView> {
+    let press = press_id(press)?;
+    voice(&state, &RpcRequest::VoiceListen { press }).await
 }
 
 /// Push-to-talk released: the Core transcribes and sends the transcript as a
@@ -360,10 +365,12 @@ pub async fn voice_listen(state: Shared<'_>) -> Reply<VoiceView> {
 #[tauri::command]
 pub async fn voice_submit(
     state: Shared<'_>,
+    press: String,
     conversation_id: Option<String>,
     language: String,
 ) -> Reply<VoiceTurn> {
     let request = RpcRequest::VoiceSubmit {
+        press: press_id(press)?,
         conversation_id: conversation_id.map(self::conversation_id).transpose()?,
         language: self::language(&language)?,
     };
@@ -376,8 +383,9 @@ pub async fn voice_submit(
 }
 
 #[tauri::command]
-pub async fn voice_stop(state: Shared<'_>) -> Reply<VoiceView> {
-    voice(&state, &RpcRequest::VoiceStop {}).await
+pub async fn voice_stop(state: Shared<'_>, press: Option<String>) -> Reply<VoiceView> {
+    let press = press.map(press_id).transpose()?;
+    voice(&state, &RpcRequest::VoiceStop { press }).await
 }
 
 #[tauri::command]

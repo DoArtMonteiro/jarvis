@@ -21,6 +21,7 @@ use jarvis_protocol::{
 };
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, watch};
+use tokio_util::sync::CancellationToken;
 
 use crate::framing::{Frame, FrameReader};
 
@@ -169,28 +170,31 @@ impl Helper {
 
     /// Send one frame and do not wait for an answer.
     pub async fn send(&self, message: &CoreToVoice) -> Result<(), HelperError> {
+        self.send_unless(message, None).await
+    }
+
+    /// Like `send`, but nothing is written if `cancelled` by the time the
+    /// channel is free. The check is made with the channel held, and speech is
+    /// cancelled before `silence` is sent: a text is either written before
+    /// `silence`, which drops it, or not at all.
+    pub async fn send_unless(
+        &self,
+        message: &CoreToVoice,
+        cancelled: Option<&CancellationToken>,
+    ) -> Result<(), HelperError> {
         let mut bytes = encode_core_to_voice(message)
             .map_err(|error| HelperError::Failed(format!("cannot encode a frame: {error}")))?;
         if bytes.len() > MAX_VOICE_FRAME_BYTES {
             return Err(HelperError::Failed("a voice frame is too large".into()));
         }
         bytes.push(b'\n');
-        let mut writer = self.writer.lock().await;
-        let write = async {
-            writer.write_all(&bytes).await?;
-            writer.flush().await
-        };
-        match tokio::time::timeout(Duration::from_secs(5), write).await {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(error)) => Err(HelperError::Gone(error.to_string())),
-            Err(_) => {
-                // The frame may be half written: the next one would run into
-                // it, so this helper can no longer be talked to.
-                drop(writer);
-                self.stop();
-                Err(HelperError::Timeout)
-            }
+        let written = write_frame(&self.writer, &bytes, cancelled).await;
+        if matches!(written, Err(HelperError::Timeout)) {
+            // The frame may be half written: the next one would run into it,
+            // so this helper can no longer be talked to.
+            self.stop();
         }
+        written
     }
 
     /// Send `message` and wait for the reply that `wanted` accepts. A
@@ -262,6 +266,26 @@ impl Helper {
 impl Drop for Helper {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+async fn write_frame(
+    writer: &tokio::sync::Mutex<Writer>,
+    bytes: &[u8],
+    cancelled: Option<&CancellationToken>,
+) -> Result<(), HelperError> {
+    let mut writer = writer.lock().await;
+    if cancelled.is_some_and(CancellationToken::is_cancelled) {
+        return Ok(());
+    }
+    let write = async {
+        writer.write_all(bytes).await?;
+        writer.flush().await
+    };
+    match tokio::time::timeout(Duration::from_secs(5), write).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => Err(HelperError::Gone(error.to_string())),
+        Err(_) => Err(HelperError::Timeout),
     }
 }
 
@@ -379,5 +403,36 @@ async fn drain(stream: impl AsyncRead + Unpin, log: Arc<Mutex<VecDeque<String>>>
         if !line.is_empty() {
             push_log(&log, line);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_text_cancelled_while_it_waits_for_the_channel_is_not_written() {
+        let (ours, mut theirs) = tokio::io::duplex(1024);
+        let writer: tokio::sync::Mutex<Writer> = tokio::sync::Mutex::new(Box::new(ours));
+        let cancelled = CancellationToken::new();
+        let held = writer.lock().await;
+        {
+            let speak = write_frame(&writer, b"speak\n", Some(&cancelled));
+            tokio::pin!(speak);
+            // Let it queue for the channel, then cancel while it waits.
+            tokio::select! {
+                biased;
+                _ = &mut speak => panic!("written past the holder of the channel"),
+                () = std::future::ready(()) => {}
+            }
+            cancelled.cancel();
+            drop(held);
+            speak.await.unwrap();
+        }
+        write_frame(&writer, b"silence\n", None).await.unwrap();
+        drop(writer);
+        let mut written = String::new();
+        theirs.read_to_string(&mut written).await.unwrap();
+        assert_eq!(written, "silence\n");
     }
 }
