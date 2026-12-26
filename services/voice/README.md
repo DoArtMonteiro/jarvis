@@ -8,6 +8,7 @@ The crate is outside the Core's workspace because sherpa-onnx links native libra
 
 ```powershell
 $env:SHERPA_ONNX_LIB_DIR = "<extracted>\lib"
+$env:PATH = "$env:SHERPA_ONNX_LIB_DIR;$env:PATH"  # the tests load the DLLs from there
 cargo build --release
 cargo test --release
 cargo clippy --release --all-targets -- -D warnings
