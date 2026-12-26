@@ -15,7 +15,7 @@ cargo clippy --release --all-targets -- -D warnings
 
 Without `SHERPA_ONNX_LIB_DIR` the sherpa-onnx build script downloads the libraries itself. Version 2.0 is not used: it removed the espeak-ng phonemiser that Piper voices need.
 
-Copy `target/release/jarvis-voice.exe` and the DLLs beside it (`sherpa-onnx-c-api.dll`, `sherpa-onnx-cxx-api.dll`, `onnxruntime.dll`, `onnxruntime_providers_shared.dll`) to a folder of their own, and point `voice.helper` at the executable.
+Copy `target/release/jarvis-voice.exe` and these DLLs from the `lib` folder of the extracted archive (`sherpa-onnx-c-api.dll`, `sherpa-onnx-cxx-api.dll`, `onnxruntime.dll`, `onnxruntime_providers_shared.dll`) to a folder of their own, and point `voice.helper` at the executable.
 
 `--features inject` builds a test variant that reads the capture from `inject.wav` beside the executable instead of the microphone. It exists to exercise the pipeline without a person speaking; never configure it for use.
 
