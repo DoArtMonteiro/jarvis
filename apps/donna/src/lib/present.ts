@@ -96,6 +96,76 @@ export function composerBlock(core: string, inference: InferenceView | null): St
   return null;
 }
 
+export type PresenceKind =
+  | "connecting"
+  | "offline"
+  | "paused"
+  | "thinking"
+  | "writing"
+  | "loading"
+  | "unloaded"
+  | "nomodel"
+  | "failed"
+  | "ready";
+
+export interface PresenceInput {
+  core: string;
+  health: HealthReport | null;
+  inference: InferenceView | null;
+  streaming: { text: string } | null;
+  sending: boolean;
+}
+
+const PRESENCE: Record<PresenceKind, StatusMeta> = {
+  connecting: { tone: "pending", key: "presenceConnecting" },
+  offline: { tone: "danger", key: "presenceOffline" },
+  paused: { tone: "warn", key: "presencePaused" },
+  thinking: { tone: "pending", key: "presenceThinking" },
+  writing: { tone: "pending", key: "presenceWriting" },
+  loading: { tone: "pending", key: "presenceLoading" },
+  unloaded: { tone: "mute", key: "presenceUnloaded" },
+  nomodel: { tone: "mute", key: "presenceNoModel" },
+  failed: { tone: "danger", key: "presenceFailed" },
+  ready: { tone: "ok", key: "presenceReady" },
+};
+
+/**
+ * What Donna is doing right now: one answer for the rail, first match wins.
+ * Pending approvals are left to the rail's badge, which shows their count.
+ */
+export function presence(input: PresenceInput): StatusMeta & { kind: PresenceKind } {
+  const { core, health, inference, streaming, sending } = input;
+  const hold = holdState(health, inference)?.kind;
+  const kind = ((): PresenceKind => {
+    if (core === "connecting" || core === "starting") return "connecting";
+    if (core !== "ok") return "offline";
+    // A game holds the model, or the governor holds queued work for one.
+    if (hold === "paused" || hold === "resuming") return "paused";
+    if (streaming) return streaming.text === "" ? "thinking" : "writing";
+    if (sending) return "thinking";
+    // A reply the Core is still generating that this window is not following.
+    if (inference?.state === "generating") return "writing";
+    if (inference?.state === "loading") return "loading";
+    if (inference?.state === "unloaded") return "unloaded";
+    if (!inference || inference.state === "disabled") return "nomodel";
+    if (inference.state === "failed") return "failed";
+    return "ready";
+  })();
+  // A working but slow model is a warning, as on the System screen.
+  if (kind === "ready" && inference?.slow) return { kind, ...PRESENCE.ready, tone: "warn" };
+  return { kind, ...PRESENCE[kind] };
+}
+
+/**
+ * Whether a change of presence is read out by the shared live region. The
+ * bands already announce a lost Core and a game pause, so those (and the
+ * reconnecting step between them) are left to the bands.
+ */
+export function announcesPresence(previous: PresenceKind, next: PresenceKind): boolean {
+  if (previous === next) return false;
+  return next !== "offline" && next !== "paused" && next !== "connecting";
+}
+
 /**
  * Shorten text for a preview, collapsing whitespace. `cut` says whether
  * anything was left out, so the screen can say it is an excerpt.

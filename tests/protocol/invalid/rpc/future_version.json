@@ -1,4 +1,4 @@
 {
-  "frame": "{\"rpc\":5,\"type\":\"health\"}",
+  "frame": "{\"rpc\":6,\"type\":\"health\"}",
   "error": "unsupported_protocol_version"
 }

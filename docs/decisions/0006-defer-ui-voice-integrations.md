@@ -1,6 +1,6 @@
 # 0006. Dashboard, voice and personal integrations are deferred
 
-**Status:** Accepted. Amended by [ADR 0021](0021-local-inference.md) for model-backed conversation and a desktop client; voice, remote access and personal integrations stay deferred.
+**Status:** Accepted. Amended by [ADR 0021](0021-local-inference.md) for model-backed conversation and a desktop client; voice, remote access and personal integrations stay deferred. Amended by [ADR 0025](0025-push-to-talk-voice.md) for push-to-talk voice only.
 
 ## Context
 

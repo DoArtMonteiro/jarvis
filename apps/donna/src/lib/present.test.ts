@@ -17,8 +17,11 @@ import {
   jobGoalKey,
   jobStatusMeta,
   jobSummaryParts,
+  presence,
+  announcesPresence,
   replyFailureKey,
 } from "./present";
+import type { PresenceInput } from "./present";
 import type { GovernorView, HealthReport, InferenceView, JobView } from "./types";
 
 const inference = (patch: Partial<InferenceView> = {}): InferenceView => ({
@@ -201,5 +204,63 @@ describe("job presentation", () => {
   it("leaves a summary of another shape to be shown as it is", () => {
     expect(jobSummaryParts("something else", "pt")).toBeNull();
     expect(jobSummaryParts("1 call(s): completed=x", "pt")).toBeNull();
+  });
+});
+
+describe("presence", () => {
+  const base: PresenceInput = { core: "ok", health: health({}), inference: inference(), streaming: null, sending: false };
+  const kind = (patch: Partial<PresenceInput>) => presence({ ...base, ...patch }).kind;
+  const held = health({ state: "held", reason: "game", process: "cs2.exe", held_ms: 5000 });
+
+  it("walks every branch", () => {
+    expect(presence({ ...base, core: "connecting" })).toMatchObject({ kind: "connecting", tone: "pending" });
+    expect(kind({ core: "starting" })).toBe("connecting");
+    expect(presence({ ...base, core: "unreachable" })).toMatchObject({ kind: "offline", tone: "danger" });
+    expect(kind({ core: "launch_failed" })).toBe("offline");
+    expect(kind({ inference: inference({ state: "paused_for_game" }) })).toBe("paused");
+    expect(kind({ health: held })).toBe("paused");
+    expect(kind({ health: held, inference: inference({ profile: "fallback" }) })).toBe("ready");
+    expect(kind({ streaming: { text: "" } })).toBe("thinking");
+    expect(kind({ streaming: { text: "Olá" } })).toBe("writing");
+    expect(kind({ sending: true })).toBe("thinking");
+    expect(kind({ inference: inference({ state: "generating" }) })).toBe("writing");
+    expect(kind({ inference: inference({ state: "loading" }) })).toBe("loading");
+    expect(presence({ ...base, inference: null })).toMatchObject({ kind: "nomodel", tone: "mute" });
+    expect(presence({ ...base, inference: inference({ state: "unloaded" }) })).toMatchObject({
+      kind: "unloaded",
+      key: "presenceUnloaded",
+    });
+    expect(kind({ inference: inference({ state: "disabled" }) })).toBe("nomodel");
+    expect(presence({ ...base, inference: inference({ state: "failed" }) })).toMatchObject({
+      kind: "failed",
+      tone: "danger",
+    });
+    expect(presence(base)).toMatchObject({ kind: "ready", tone: "ok" });
+    expect(presence({ ...base, inference: inference({ slow: true }) })).toMatchObject({
+      kind: "ready",
+      tone: "warn",
+      key: "presenceReady",
+    });
+  });
+
+  it("announces work and recovery, and leaves a lost Core and a pause to the bands", () => {
+    expect(announcesPresence("ready", "thinking")).toBe(true);
+    expect(announcesPresence("thinking", "writing")).toBe(true);
+    expect(announcesPresence("writing", "ready")).toBe(true);
+    expect(announcesPresence("loading", "ready")).toBe(true);
+    expect(announcesPresence("ready", "failed")).toBe(true);
+    expect(announcesPresence("paused", "ready")).toBe(true);
+    expect(announcesPresence("connecting", "ready")).toBe(true);
+    expect(announcesPresence("ready", "offline")).toBe(false);
+    expect(announcesPresence("ready", "paused")).toBe(false);
+    expect(announcesPresence("offline", "connecting")).toBe(false);
+    expect(announcesPresence("ready", "ready")).toBe(false);
+  });
+
+  it("keeps the precedence", () => {
+    const paused = inference({ state: "paused_for_game" });
+    expect(kind({ inference: paused, streaming: { text: "x" }, sending: true })).toBe("paused");
+    expect(kind({ streaming: { text: "x" }, sending: true })).toBe("writing");
+    expect(kind({ core: "unreachable", inference: paused, streaming: { text: "" }, sending: true })).toBe("offline");
   });
 });

@@ -9,6 +9,7 @@ import {
   governorMeta,
   inferenceMeta,
 } from "../../lib/present";
+import { voiceMeta } from "../../lib/voice";
 import { countAffected, needsConfirmation } from "../../lib/retention";
 import {
   deleteAllConversations,
@@ -18,11 +19,12 @@ import {
   setContextSize,
   setLanguage,
   setRetention,
+  setVoiceMuted,
   t,
   unloadModel,
   useStore,
 } from "../../lib/store";
-import type { ConversationSummary } from "../../lib/types";
+import type { ConversationSummary, HeardLanguage } from "../../lib/types";
 import { Dialog } from "../Dialog";
 import { DownloadIcon, LockIcon, TrashIcon } from "../Icons";
 import { ModelNotice } from "../ModelNotice";
@@ -40,6 +42,7 @@ export function System() {
         <CoreFacts />
         <ModelFacts />
         <GovernorFacts />
+        <VoiceFacts />
         <Privacy />
       </div>
       <Settings />
@@ -165,6 +168,52 @@ function GovernorFacts() {
   );
 }
 
+const HEARD: Record<HeardLanguage, "heardEn" | "heardPt" | "heardOther" | "heardUnknown"> = {
+  en: "heardEn",
+  pt_pt: "heardPt",
+  other: "heardOther",
+  unknown: "heardUnknown",
+};
+
+function VoiceFacts() {
+  const s = useStore();
+  const voice = s.core === "ok" && s.voice?.state !== "disabled" ? s.voice : null;
+  const unknown = t("unknownValue");
+  const meta = voice ? voiceMeta(voice.state) : null;
+  const turn = voice?.last_turn ?? null;
+  return (
+    <Section id="sys-voice" class="deskpad" title={t("voiceSection")}>
+      {!voice || !meta ? (
+        <p class="empty-line">{s.core === "ok" ? t("voiceNotSetUp") : t("stateUnknown")}</p>
+      ) : (
+        <dl class="kvs">
+          <KV label={t("kvState")} tone={meta.tone}>
+            {t(meta.key)}
+          </KV>
+          <KV label={t("voiceKvInput")}>{voice.input ?? unknown}</KV>
+          <KV label={t("voiceKvOutput")}>{voice.output ?? unknown}</KV>
+          <KV label={t("voiceKvLoad")}>
+            {voice.load_ms !== null
+              ? t("loadSeconds", { n: formatTps(Math.round(voice.load_ms / 100), s.lang) })
+              : unknown}
+          </KV>
+          <KV label={t("voiceKvHeard")}>{turn ? t(HEARD[turn.heard]) : unknown}</KV>
+          <KV label={t("voiceKvStt")}>{turn ? `${formatNumber(turn.stt_ms, s.lang)} ms` : unknown}</KV>
+          <KV label={t("voiceKvFirstAudio")}>
+            {turn?.first_audio_ms != null ? `${formatNumber(turn.first_audio_ms, s.lang)} ms` : unknown}
+          </KV>
+          <KV label={t("voiceKvVoice")}>{turn?.profile ? (turn.profile === "sofia" ? "Sofia" : "Donna") : unknown}</KV>
+          {voice.last_error && (
+            <KV label={t("kvReason")} tone="danger" wide>
+              {voice.last_error}
+            </KV>
+          )}
+        </dl>
+      )}
+    </Section>
+  );
+}
+
 function Privacy() {
   const s = useStore();
   const days = s.core === "ok" ? s.inference?.retention_days : undefined;
@@ -216,6 +265,7 @@ function Settings() {
 
   const inference = s.inference;
   const offline = s.core !== "ok";
+  const voiceOn = s.voice !== null && s.voice.state !== "disabled";
   const canLoad = inference && (inference.state === "unloaded" || inference.state === "failed");
   const canUnload = inference && (inference.state === "ready" || inference.state === "generating");
   const word = t("deleteAllWord");
@@ -236,6 +286,21 @@ function Settings() {
             onChoose={(value) => setLanguage(value as LangSetting)}
           />
         </Setting>
+
+        {voiceOn && (
+          <Setting title={t("voiceSpeakReplies")} help={t("voiceHelp")}>
+            <Choice
+              label={t("voiceSpeakReplies")}
+              options={[
+                { value: "on", text: t("yes") },
+                { value: "off", text: t("no") },
+              ]}
+              current={s.voice ? (s.voice.muted ? "off" : "on") : ""}
+              disabled={offline}
+              onChoose={(value) => void setVoiceMuted(value === "off")}
+            />
+          </Setting>
+        )}
 
         <Setting title={t("contextHeading")} help={t("contextHelp")}>
           <Choice

@@ -1,5 +1,5 @@
 {
-  "rpc": 4,
+  "rpc": 5,
   "type": "submit_clipboard_job",
   "text": "Demo: hello from the clipboard\nsecond line"
 }

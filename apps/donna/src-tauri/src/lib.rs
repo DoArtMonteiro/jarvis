@@ -61,6 +61,11 @@ pub fn run() {
             commands::submit_copy_proposal,
             commands::get_job,
             commands::list_jobs,
+            commands::voice_status,
+            commands::voice_listen,
+            commands::voice_submit,
+            commands::voice_stop,
+            commands::voice_set_muted,
         ])
         .build(tauri::generate_context!());
     let app = match app {

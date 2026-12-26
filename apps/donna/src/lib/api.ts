@@ -17,6 +17,8 @@ import type {
   JobView,
   StatusEvent,
   StreamErrorEvent,
+  VoiceTurn,
+  VoiceView,
 } from "./types";
 
 export const hasBackend = (): boolean => {
@@ -78,6 +80,12 @@ export const api = {
   getJob: (jobId: string, waitMs = 0) => call<JobView>("get_job", { jobId, waitMs }),
   /** Most recent jobs first; the app clamps `limit` to 1..50. */
   listJobs: (limit = 20) => call<JobView[]>("list_jobs", { limit }),
+  voiceStatus: () => call<VoiceView>("voice_status"),
+  voiceListen: (press: string) => call<VoiceView>("voice_listen", { press }),
+  voiceSubmit: (press: string, conversationId: string | null, language: ChatLanguage) =>
+    call<VoiceTurn>("voice_submit", { press, conversationId, language }),
+  voiceStop: (press: string | null) => call<VoiceView>("voice_stop", { press }),
+  voiceSetMuted: (muted: boolean) => call<VoiceView>("voice_set_muted", { muted }),
 };
 
 export interface Listeners {

@@ -1,0 +1,4 @@
+{
+  "frame": "{\"rpc\":5,\"type\":\"voice_set_muted\",\"muted\":\"yes\"}",
+  "error": "malformed_frame"
+}

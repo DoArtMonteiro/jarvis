@@ -1,0 +1,17 @@
+{
+  "rpc": 5,
+  "type": "voice",
+  "state": "speaking",
+  "muted": false,
+  "input": "Microphone (USB Audio Device)",
+  "output": "Speakers (Realtek High Definition Audio)",
+  "load_ms": 2450,
+  "last_error": null,
+  "last_turn": {
+    "audio_ms": 2100,
+    "stt_ms": 420,
+    "heard": "pt_pt",
+    "first_audio_ms": 1900,
+    "profile": "sofia"
+  }
+}

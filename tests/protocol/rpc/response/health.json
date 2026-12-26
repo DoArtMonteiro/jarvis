@@ -1,5 +1,5 @@
 {
-  "rpc": 4,
+  "rpc": 5,
   "type": "health",
   "ok": true,
   "core_version": "0.2.0",

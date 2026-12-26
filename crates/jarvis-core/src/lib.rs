@@ -22,3 +22,4 @@ pub mod session;
 pub mod session_agent;
 pub mod store;
 pub mod supervisor;
+pub mod voice;

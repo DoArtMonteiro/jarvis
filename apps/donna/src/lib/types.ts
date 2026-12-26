@@ -1,4 +1,4 @@
-// TypeScript mirrors of the RPC v3 views the Tauri commands return.
+// TypeScript mirrors of the RPC v5 views the Tauri commands return.
 
 export type MessageStatus = "streaming" | "complete" | "cancelled" | "failed" | "interrupted";
 export type ChatRole = "user" | "assistant";
@@ -130,12 +130,52 @@ export type CoreStatus =
   | "config_error"
   | "launch_failed";
 
+export type VoiceState =
+  | "disabled"
+  | "off"
+  | "loading"
+  | "ready"
+  | "listening"
+  | "transcribing"
+  | "speaking"
+  | "paused_for_game"
+  | "failed";
+export type HeardLanguage = "en" | "pt_pt" | "other" | "unknown";
+
+export interface VoiceTurnStats {
+  audio_ms: number;
+  stt_ms: number;
+  heard: HeardLanguage;
+  first_audio_ms: number | null;
+  profile: "donna" | "sofia" | null;
+}
+
+export interface VoiceView {
+  state: VoiceState;
+  /** Replies are shown, not said. */
+  muted: boolean;
+  input: string | null;
+  output: string | null;
+  load_ms: number | null;
+  last_error: string | null;
+  last_turn: VoiceTurnStats | null;
+}
+
+export interface VoiceTurn {
+  transcript: string;
+  heard: HeardLanguage;
+  /** Null when nothing was heard; then nothing was sent. */
+  turn: ChatTurn | null;
+}
+
 export interface StatusEvent {
   core: CoreStatus;
   error: DonnaError | null;
   health: HealthReport | null;
   inference: InferenceView | null;
   inference_error: string | null;
+  /** Null when the Core has no voice to report. */
+  voice: VoiceView | null;
 }
 
 export interface DeltaEvent {

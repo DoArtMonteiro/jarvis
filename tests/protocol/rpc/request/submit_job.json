@@ -1,5 +1,5 @@
 {
-  "rpc": 4,
+  "rpc": 5,
   "type": "submit_job",
   "goal": "write notes/today.md: buy milk"
 }

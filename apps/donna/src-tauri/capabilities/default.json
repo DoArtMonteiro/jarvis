@@ -28,6 +28,11 @@
     "allow-deny",
     "allow-submit-copy-proposal",
     "allow-get-job",
-    "allow-list-jobs"
+    "allow-list-jobs",
+    "allow-voice-status",
+    "allow-voice-listen",
+    "allow-voice-submit",
+    "allow-voice-stop",
+    "allow-voice-set-muted"
   ]
 }
